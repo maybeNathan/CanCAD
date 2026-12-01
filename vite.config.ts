@@ -8,11 +8,5 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    rollupOptions: {
-      input: {
-        index: 'index.html',
-        'panels-demo': 'panels-demo.html',
-      },
-    },
   },
 })

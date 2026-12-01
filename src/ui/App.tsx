@@ -1,10 +1,17 @@
-// BoolForge app shell — minimal top bar + viewport. Full side panels come later.
+// BoolForge app shell — Toolbar / Outliner / Viewport / ShapeLibrary+Inspector.
 import React, { useEffect, useState } from 'react'
 import { useStore, getState } from '../model/store'
 import type { ShapeKind } from '../model/types'
 import { initKernel } from '../geometry/kernel'
-import { SHAPES, SHAPE_LIST } from '../geometry/shapes'
+import { SHAPES } from '../geometry/shapes'
 import Viewport from '../viewport/Viewport'
+import Toolbar from './panels/Toolbar'
+import Outliner from './panels/Outliner'
+import ShapeLibrary from './panels/ShapeLibrary'
+import Inspector from './panels/Inspector'
+import { ToastContainer } from './panels/Toast'
+import { useAutosave } from './panels/useAutosave'
+import { ShortcutHelp } from './ShortcutHelp'
 
 // Expose for automated testing (harmless in all builds).
 // placeNewShape is bound to the live viewport scene here; Viewport registers
@@ -12,6 +19,7 @@ import Viewport from '../viewport/Viewport'
 ;(window as any).__bf = {
   store: useStore,
   getState,
+  // Bound lazily by Viewport on mount (scene not available at module load).
   setView: (v: string) => (window as any).__bfViewportSetView?.(v),
   SHAPES,
   placeNewShape: (kind: ShapeKind) => {
@@ -25,6 +33,9 @@ import Viewport from '../viewport/Viewport'
 function App() {
   const [kernelReady, setKernelReady] = useState(false)
   const selection = useStore((s) => s.selection)
+  const doc = useStore((s) => s.doc)
+  const [outlinerOpen, setOutlinerOpen] = useState(true)
+  useAutosave()
 
   useEffect(() => {
     let cancelled = false
@@ -37,24 +48,20 @@ function App() {
     return () => { cancelled = true }
   }, [])
 
-  const addShape = (kind: ShapeKind): void => {
-    // placeNewShape raycasts the screen center onto the workplane, snaps to
-    // the grid, and spirals away from existing nodes' bboxes (25 mm steps).
-    void (window as any).__bf.placeNewShape(kind)
-  }
+  // The "?" keyboard shortcut toggles the help modal (ignored inside inputs).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '?' && e.key !== '/') return
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      ;(window as any).__bfToggleHelp?.()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
-  const store = useStore
-
-  const btnStyle: React.CSSProperties = {
-    padding: '4px 10px',
-    fontSize: 12,
-    border: '1px solid #cbd5e0',
-    borderRadius: 4,
-    background: '#fff',
-    color: '#2d3748',
-    cursor: 'pointer',
-  }
-  const btnDisabled: React.CSSProperties = { ...btnStyle, opacity: 0.4, cursor: 'default' }
+  const hasSelection = selection.length > 0
+  const isEmpty = doc.rootOrder.length === 0
 
   return (
     <div
@@ -67,90 +74,120 @@ function App() {
         fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       }}
     >
-      {/* Top bar */}
-      <div
-        style={{
-          height: 48,
-          minHeight: 48,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '0 12px',
-          background: '#ffffff',
-          borderBottom: '1px solid #d8dee6',
-          color: '#2d3748',
-          overflowX: 'auto',
-          overflowY: 'hidden',
-        }}
-      >
-        <span style={{ fontWeight: 700, fontSize: 16, color: '#1e88ff', marginRight: 8 }}>
-          BoolForge
-        </span>
-
-        <span style={{ width: 1, height: 24, background: '#e2e8f0', margin: '0 4px' }} />
-
-        {/* Quick-add shape buttons */}
-        {SHAPE_LIST.map((def) => (
-          <button key={def.kind} onClick={() => addShape(def.kind)} style={btnStyle} title={def.label}>
-            {def.label}
-          </button>
-        ))}
-
-        <span style={{ width: 1, height: 24, background: '#e2e8f0', margin: '0 4px' }} />
-
-        <button onClick={() => store.getState().undo()} disabled={!store.getState().canUndo()} style={store.getState().canUndo() ? btnStyle : btnDisabled}>
-          Undo
-        </button>
-        <button onClick={() => store.getState().redo()} disabled={!store.getState().canRedo()} style={store.getState().canRedo() ? btnStyle : btnDisabled}>
-          Redo
-        </button>
-
-        <button onClick={() => store.getState().group()} disabled={selection.length === 0} style={selection.length > 0 ? btnStyle : btnDisabled}>
-          Group
-        </button>
-        <button onClick={() => store.getState().ungroup()} disabled={selection.length !== 1} style={selection.length === 1 ? btnStyle : btnDisabled}>
-          Ungroup
-        </button>
-        <button
-          onClick={() => {
-            const s = store.getState()
-            const first = s.selection[0] ? s.doc.nodes[s.selection[0]] : null
-            s.setHole(!(first && first.hole))
-          }}
-          disabled={selection.length === 0}
-          style={selection.length > 0 ? btnStyle : btnDisabled}
-        >
-          Hole
-        </button>
-        <button
-          onClick={() => store.getState().deleteSelected()}
-          disabled={selection.length === 0}
-          style={selection.length > 0 ? { ...btnStyle, color: '#c53030', borderColor: '#feb2b2' } : btnDisabled}
-        >
-          Delete
-        </button>
+      {/* Top: Toolbar (48 px) */}
+      <div style={{ height: 48, minHeight: 48, flexShrink: 0 }}>
+        <Toolbar />
       </div>
 
-      {/* Viewport fills the rest */}
-      <div style={{ flex: 1, position: 'relative' }}>
-        {kernelReady ? (
-          <Viewport />
-        ) : (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              height: '100%',
-              color: '#718096',
-              fontSize: 14,
-              background: '#f4f6f8',
-            }}
-          >
-            Loading geometry kernel…
+      {/* Body: Outliner | Viewport | Library+Inspector */}
+      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+        {/* Left: collapsible Outliner */}
+        {outlinerOpen && (
+          <div style={{ width: 220, minWidth: 220, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            <Outliner />
           </div>
         )}
+        <button
+          onClick={() => setOutlinerOpen(!outlinerOpen)}
+          title={outlinerOpen ? 'Hide outliner' : 'Show outliner'}
+          aria-label={outlinerOpen ? 'Hide outliner' : 'Show outliner'}
+          style={{
+            width: 16, minHeight: 28, border: '1px solid #dde3ea', borderLeft: outlinerOpen ? 'none' : '1px solid #dde3ea',
+            borderRadius: 0, background: '#fafbfc', cursor: 'pointer', display: 'flex',
+            alignItems: 'center', justifyContent: 'center', padding: 0, flexShrink: 0, color: '#6b7785',
+            alignSelf: 'flex-start', marginTop: 10,
+          }}
+        >
+          <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" style={{ transform: outlinerOpen ? 'rotate(0deg)' : 'rotate(180deg)' }}>
+            <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+
+        {/* Center: Viewport */}
+        <div style={{ flex: 1, position: 'relative', minWidth: 0 }}>
+          {kernelReady ? (
+            <Viewport />
+          ) : (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                height: '100%',
+                color: '#718096',
+                fontSize: 14,
+                background: '#f4f6f8',
+              }}
+            >
+              Loading geometry kernel…
+            </div>
+          )}
+          {/* Empty-state hint */}
+          {isEmpty && (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                pointerEvents: 'none',
+                color: 'rgba(50,58,68,0.4)',
+                fontSize: 15,
+                fontWeight: 500,
+                textAlign: 'center',
+                padding: 20,
+              }}
+            >
+              Drag a shape from the library or click one to add it
+            </div>
+          )}
+        </div>
+
+        {/* Right (300 px): ShapeLibrary + Inspector */}
+        <div
+          style={{
+            width: 300, minWidth: 300, maxWidth: 300,
+            display: 'flex', flexDirection: 'column',
+            borderLeft: '1px solid #dde3ea', background: '#ffffff',
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              flex: hasSelection ? 1 : 3,
+              minHeight: 80,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+              <ShapeLibrary />
+            </div>
+          </div>
+          {hasSelection && (
+            <div
+              style={{
+                flex: 2,
+                minHeight: 220,
+                borderTop: '1px solid #dde3ea',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }}
+            >
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                <Inspector />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
+
+      {/* Toasts + shortcut help */}
+      <ToastContainer />
+      <ShortcutHelp />
     </div>
   )
 }

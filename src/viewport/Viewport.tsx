@@ -40,8 +40,13 @@ export default function Viewport() {
     containerEl.addEventListener('dragover', dropHandlers.onDragOver)
     containerEl.addEventListener('drop', dropHandlers.onDrop)
     ;(window as any).__bfSetGizmoMode = (mode: 'translate' | 'rotate') => gizmo.setMode(mode)
-    // Expose the scene so App's quick-add buttons can call placeNewShape.
+    // Expose the scene so App's quick-add buttons can call placeNewShape, and
+    // bind __bf.setView directly onto the live object (the module-level literal
+    // in App.tsx is replaced on remount).
+    ;(window as any).__bf = (window as any).__bf ?? {}
     ;(window as any).__bf.viewportScene = scene
+    ;(window as any).__bf.setViewport = (v: string) => scene.setView(v as ViewName)
+    ;(window as any).__bfViewportSetView = (window as any).__bf.setViewport
 
     setSceneApi(scene)
     return () => {
@@ -53,6 +58,8 @@ export default function Viewport() {
       containerEl.removeEventListener('dragover', dropHandlers.onDragOver)
       containerEl.removeEventListener('drop', dropHandlers.onDrop)
       delete (window as any).__bfSetGizmoMode
+      delete (window as any).__bfViewportSetView
+      delete (window as any).__bf.setViewport
       delete (window as any).__bf.viewportScene
       scene.dispose()
       setSceneApi(null)

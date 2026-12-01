@@ -116,8 +116,8 @@ The in-app browser pane has no WebGL; use the Playwright harness for visual chec
 5. **Worker** — `src/brep/worker.ts` runs replicad on top of `replicad-opencascadejs` (OpenCascade wasm). It accepts JSON recipes, builds the shape, applies fillets/chamfers, tessellates back to a triangle mesh, and returns it.
 6. **Tessellated mesh → manifold** — the returned `MeshAsset` (positions + indices) is fed back into the manifold pipeline as that node's local geometry. Nodes without fillets never touch OpenCascade.
 7. **brepStore.version** — bumps whenever a filleted mesh resolves (or an error occurs), so the viewport / evaluate cache can refresh. `pending` counts in-flight builds; `errors` holds per-node failure messages shown in the Inspector.
-8. **Timeouts** — the worker client uses a 60-second timeout for `brepBuild` / `brepEdges` / `brepStep`.
-9. **Radius clamp** — the worker clamps fillet radius so the inset profile still exists (binary search on offset).
+8. **Timeouts** — OpenCascade can hang on degenerate fillets, so every worker request has a 20 s timeout; on expiry the worker is terminated and recreated and the request rejects with "Fillet computation timed out — try a smaller radius or fewer edges".
+9. **Radius clamp** — before calling OpenCascade, a fillet radius is clamped to 0.49 × the shape's smallest bbox extent (larger radii could hang the kernel); a fillet that still fails rejects with an actionable message ("… failed — try a smaller radius or fewer edges").
 
 ### Supported shape kinds (src/brep/recipe.ts)
 

@@ -295,3 +295,34 @@ describe('brepRouting: subtreeHash', () => {
     expect(h1).not.toBe(h2)
   })
 })
+
+import { subtreeHash } from '../src/geometry/brepRouting'
+import { emptyDoc as _emptyDoc } from '../src/model/types'
+import { addShape as _addShape, groupNodes as _groupNodes, updateNode as _updateNode } from '../src/model/ops'
+
+describe('subtreeHash (B-rep cache key)', () => {
+  const mk = () => {
+    let doc = _emptyDoc()
+    const a = _addShape(doc, { kind: 'box', size: [20, 20, 20], params: {}, color: '#f00' }); doc = a.doc
+    doc = _updateNode(doc, a.id, { fillets: [{ id: 'f', edges: { kind: 'top' }, radius: 2, style: 'round' }] } as any)
+    return { doc, id: a.id }
+  }
+  it("moving / renaming / recolouring a filleted part does not change its key (no OpenCascade rebuild while dragging)", () => {
+    const { doc, id } = mk()
+    const h0 = subtreeHash(doc, id)
+    const moved = _updateNode(doc, id, { transform: { position: [30, 5, 0], rotation: [0, 0, 45] }, name: 'x', color: '#00f' } as any)
+    expect(subtreeHash(moved, id)).toBe(h0)
+    expect(subtreeHash(_updateNode(doc, id, { size: [30, 20, 20] } as any), id)).not.toBe(h0)
+  })
+  it('group-level fillet edits change the group key; child placement does too', () => {
+    let doc = _emptyDoc()
+    const a = _addShape(doc, { kind: 'box', size: [20, 20, 20], params: {}, color: '#f00' }); doc = a.doc
+    const b = _addShape(doc, { kind: 'cylinder', size: [5, 5, 30], params: {}, color: '#0f0', hole: true }); doc = b.doc
+    const g = _groupNodes(doc, [a.id, b.id]); doc = g.doc
+    doc = _updateNode(doc, g.id, { fillets: [{ id: 'f', edges: { kind: 'top' }, radius: 1, style: 'chamfer' }] } as any)
+    const h0 = subtreeHash(doc, g.id)
+    expect(subtreeHash(_updateNode(doc, g.id, { fillets: [{ id: 'f', edges: { kind: 'top' }, radius: 2, style: 'chamfer' }] } as any), g.id)).not.toBe(h0)
+    expect(subtreeHash(_updateNode(doc, b.id, { transform: { position: [5, 0, 0], rotation: [0, 0, 0] } } as any), g.id)).not.toBe(h0)
+    expect(subtreeHash(_updateNode(doc, g.id, { transform: { position: [50, 0, 0], rotation: [0, 0, 0] } } as any), g.id)).toBe(h0)
+  })
+})

@@ -43,26 +43,33 @@ function nodeRefAssets(node: DocNode, ids: Set<string>): void {
 export function subtreeHash(doc: Doc, id: string): string {
   const assetIds = new Set<string>()
 
-  const hashNode = (n: DocNode): string => {
+  // Geometry-relevant content only. The ROOT's own placement / name / color don't change its
+  // local-frame B-rep mesh — excluding them means dragging a filleted part doesn't re-run OpenCascade.
+  const hashNode = (n: DocNode, isRoot: boolean): string => {
     if (n.type === 'shape') {
       nodeRefAssets(n, assetIds)
-      return JSON.stringify(n)
+      const { name: _n, color: _c, locked: _l, transform, ...geo } = n
+      return JSON.stringify(isRoot ? geo : { ...geo, transform })
     }
     const group = n as GroupNode
     const childHashes = group.children
-      .map((cid) => (doc.nodes[cid] ? hashNode(doc.nodes[cid]) : null))
+      .map((cid) => (doc.nodes[cid] ? hashNode(doc.nodes[cid], false) : null))
       .filter((h): h is string => h !== null)
     return JSON.stringify({
       type: 'group',
+      fillets: group.fillets, // group-level fillets change the result
+      transform: isRoot ? undefined : group.transform,
+      hole: group.hole,
+      hidden: group.hidden,
       children: childHashes,
     })
   }
 
   const node = doc.nodes[id]
   if (!node) return ''
-  hashNode(node)
+  hashNode(node, true)
   return JSON.stringify({
-    nodes: hashNode(node),
+    nodes: hashNode(node, true),
     assets: [...assetIds].sort(),
   })
 }

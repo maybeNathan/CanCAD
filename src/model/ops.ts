@@ -570,6 +570,54 @@ export function alignNodes(
   return d
 }
 
+// Evenly spaces 3+ nodes along `axis`, keeping the first and last (by bbox
+// center on `axis`) in place.
+// - 'centers': centers land on equal steps between the first and last centers.
+// - 'gaps':    equal empty space between consecutive bboxes ((last.max −
+//              first.min − Σwidths) / (n−1)); a negative gap (overlapping
+//              objects) is applied as-is.
+// Nodes are moved by shifting transform.position[axis] by the delta of their
+// world bbox, so rotated nodes and groups work via their world bboxes.
+// Identity-preserving: only the distributed nodes get new objects.
+// Fewer than 3 nodes (with bboxes) → returns the doc unchanged.
+export function distributeNodes(
+  doc: Doc,
+  ids: string[],
+  axis: 0 | 1 | 2,
+  mode: 'centers' | 'gaps',
+  bboxes: Record<string, BBox>,
+): Doc {
+  const items = ids
+    .filter((id) => doc.nodes[id] && bboxes[id])
+    .map((id) => ({ id, b: bboxes[id], center: (bboxes[id].min[axis] + bboxes[id].max[axis]) / 2 }))
+  if (items.length < 3) return doc
+  const sorted = [...items].sort((a, b) => a.center - b.center)
+  const first = sorted[0]
+  const last = sorted[sorted.length - 1]
+  const touched = new Set(sorted.map((it) => it.id))
+  const d = shallowCopy(doc, touched)
+  if (mode === 'centers') {
+    const step = (last.center - first.center) / (sorted.length - 1)
+    for (let i = 0; i < sorted.length; i++) {
+      const it = sorted[i]
+      const target = first.center + i * step
+      d.nodes[it.id].transform.position[axis] = round3(d.nodes[it.id].transform.position[axis] + (target - it.center))
+    }
+  } else {
+    let totalWidth = 0
+    for (const it of sorted) totalWidth += it.b.max[axis] - it.b.min[axis]
+    const gap = (last.b.max[axis] - first.b.min[axis] - totalWidth) / (sorted.length - 1)
+    let curMax = first.b.max[axis] + gap
+    for (let i = 1; i < sorted.length; i++) {
+      const it = sorted[i]
+      const delta = curMax - it.b.max[axis]
+      d.nodes[it.id].transform.position[axis] = round3(d.nodes[it.id].transform.position[axis] + delta)
+      curMax += gap + (it.b.max[axis] - it.b.min[axis])
+    }
+  }
+  return d
+}
+
 // Shifts each node in z so its world bbox touches the workplane (min z = 0).
 // Identity-preserving: only the dropped nodes get new objects.
 export function dropToWorkplane(doc: Doc, ids: string[], bboxes: Record<string, BBox>): Doc {

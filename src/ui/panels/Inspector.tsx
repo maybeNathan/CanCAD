@@ -741,8 +741,11 @@ function MultiInspector({
   const setHole = useStore((s) => s.setHole)
   const mirror = useStore((s) => s.mirror)
   const alignFn = useStore((s) => s.align)
+  const distributeFn = useStore((s) => s.distribute)
   const dropToWorkplane = useStore((s) => s.dropToWorkplane)
   const updateNodes = useStore((s) => s.updateNodes)
+
+  const [distMode, setDistMode] = useState<'centers' | 'gaps'>('centers')
 
   const handleSetHole = () => {
     const newMode = solidMode === 'solid' ? 'hole' : 'solid'
@@ -764,6 +767,15 @@ function MultiInspector({
       bboxes[id] = { min: [bb.min[0], bb.min[1], bb.min[2]] as [number, number, number], max: [bb.max[0], bb.max[1], bb.max[2]] as [number, number, number] }
     }
     alignFn(axis, mode, bboxes)
+  }
+
+  const handleDistribute = (axis: 0 | 1 | 2, mode: 'centers' | 'gaps') => {
+    const bboxes: Record<string, { min: [number, number, number]; max: [number, number, number] }> = {}
+    for (const id of ids) {
+      const bb = worldBBox(doc, id)
+      bboxes[id] = { min: [bb.min[0], bb.min[1], bb.min[2]] as [number, number, number], max: [bb.max[0], bb.max[1], bb.max[2]] as [number, number, number] }
+    }
+    distributeFn(axis, mode, bboxes)
   }
 
   const handleMirror = (axis: 0 | 1 | 2) => {
@@ -858,6 +870,26 @@ function MultiInspector({
           <button className="bf-align-btn" title="Align to min Z" onClick={() => handleAlign(2, 'min')}>{ALIGN_MIN}</button>
           <button className="bf-align-btn" title="Align to center Z" onClick={() => handleAlign(2, 'center')}>{ALIGN_CX}</button>
           <button className="bf-align-btn" title="Align to max Z" onClick={() => handleAlign(2, 'max')}>{ALIGN_MAX}</button>
+        </div>
+
+        {/* Distribute — evenly space 3+ objects (centers or equal gaps) */}
+        <div data-bf="distribute" className="bf-flex-row" style={{ gap: 4, padding: '4px 10px 2px' }}>
+          <span className="bf-field-label" style={{ fontSize: 11, color: 'var(--bf-header)', marginRight: 'auto' }}>DISTRIBUTE</span>
+          <button className="bf-btn" style={{ fontSize: 10 }} disabled={ids.length < 3} title={ids.length < 3 ? 'Select 3 or more objects' : 'Distribute X by centers'} onClick={() => handleDistribute(0, distMode)}>X</button>
+          <button className="bf-btn" style={{ fontSize: 10 }} disabled={ids.length < 3} title={ids.length < 3 ? 'Select 3 or more objects' : 'Distribute Y by centers'} onClick={() => handleDistribute(1, distMode)}>Y</button>
+          <button className="bf-btn" style={{ fontSize: 10 }} disabled={ids.length < 3} title={ids.length < 3 ? 'Select 3 or more objects' : 'Distribute Z by centers'} onClick={() => handleDistribute(2, distMode)}>Z</button>
+        </div>
+        <div className="bf-flex-row" style={{ gap: 4, padding: '0 10px 8px' }}>
+          <button
+            className="bf-btn"
+            style={{ fontSize: 10, opacity: distMode === 'centers' ? 1 : 0.6 }}
+            onClick={() => setDistMode('centers')}
+          >by centers</button>
+          <button
+            className="bf-btn"
+            style={{ fontSize: 10, opacity: distMode === 'gaps' ? 1 : 0.6 }}
+            onClick={() => setDistMode('gaps')}
+          >by gaps</button>
         </div>
       </div>
 

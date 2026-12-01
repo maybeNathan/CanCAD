@@ -7,6 +7,7 @@ import {
   addShape as opAddShape,
   collectSubtree,
   deleteNodes,
+  distributeNodes,
   dropToWorkplane,
   duplicateNodes,
   groupNodes,
@@ -84,6 +85,7 @@ export interface StoreState {
   setHole: (hole: boolean) => void
   mirror: (axis: 0 | 1 | 2) => void
   align: (axis: 0 | 1 | 2, mode: 'min' | 'center' | 'max', bboxes: Record<string, BBox>) => void
+  distribute: (axis: 0 | 1 | 2, mode: 'centers' | 'gaps', bboxes: Record<string, BBox>) => void
   dropToWorkplane: (bboxes: Record<string, BBox>) => void
   scaleSelected: (factor: Vec3, pivot: Vec3) => void
   select: (ids: string[]) => void
@@ -256,6 +258,13 @@ export const useStore = create<StoreState>((set, get) => {
       const ids = [...get().selection]
       if (ids.length === 0) return
       mutate((doc) => alignNodes(doc, ids, axis, mode, bboxes))
+      set({ lastDuplicate: null })
+    },
+
+    distribute: (axis, mode, bboxes) => {
+      const ids = [...get().selection]
+      if (ids.length < 3) return
+      mutate((doc) => distributeNodes(doc, ids, axis, mode, bboxes))
       set({ lastDuplicate: null })
     },
 

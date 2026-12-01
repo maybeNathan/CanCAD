@@ -6,7 +6,10 @@ import { SHAPES } from '../../geometry/shapes'
 import { FILLET_PARAMS } from '../../geometry/fillet'
 import { worldBBox } from '../../geometry/evaluate'
 import { rotateAboutCenter } from '../../viewport/pivot'
-import type { ShapeNode, GroupNode, Doc, ShapeKind, ParamValue, DocNode } from '../../model/types'
+import { getBrepApi } from '../../geometry/brepRouting'
+import { useBrepStore } from '../../geometry/brepStore'
+import { newId } from '../../model/ids'
+import type { ShapeNode, GroupNode, Doc, ParamValue, FilletFeature, FilletEdges } from '../../model/types'
 import './panels.css'
 
 // Collect all descendant shape ids from a group (recursive).
@@ -163,7 +166,7 @@ function ShapeInspector({
   }, [node.id, updateNode, onShowPaletteChange])
 
   return (
-    <div className="bf-panel" style={{ border: 'none', borderRadius: 0, height: '100%' }}>
+    <div className="bf-panel" style={{ border: 'none', borderRadius: 0, height: '100%', overflowY: 'auto', overflowX: 'hidden' }}>
       {/* Header */}
       <div className="bf-inspector-header">
         <input
@@ -263,6 +266,9 @@ function ShapeInspector({
         </div>
       )}
 
+      {/* B-rep edge fillets */}
+      <FilletsSection node={node} />
+
       {/* Other shape-specific params */}
       {regularParams.length > 0 && (
         <div className="bf-section">
@@ -275,6 +281,208 @@ function ShapeInspector({
               onChange={(v) => handleParamChange(p.key, v)}
             />
           ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── B-rep Fillets section ──────────────────────────────────────────
+// Shows for every single selected node. If the B-rep API is missing or the
+// node's subtree is not representable, a grey reason is shown. "+ Fillet
+// edges" starts the viewport edge-pick tool; a floating panel collects the
+// selection + radius/style and applies a FilletFeature via updateNode (one
+// undo step). Existing fillets are listed with edit-radius + delete.
+
+function filletsLabel(f: FilletFeature): string {
+  const edges =
+    f.edges.kind === 'refs' ? `${f.edges.refs.length} edges` : `${f.edges.kind} edges`
+  return `${f.style === 'chamfer' ? 'Chamfer' : 'Round'} ${f.radius} mm · ${edges}`
+}
+
+function FilletsSection({ node }: { node: ShapeNode }) {
+  const updateNode = useStore((s) => s.updateNode)
+  const pending = useBrepStore((s) => s.pending)
+  const errors = useBrepStore((s) => s.errors)
+
+  const [draft, setDraft] = useState<{
+    edges: FilletEdges
+    radius: number
+    style: 'round' | 'chamfer'
+  } | null>(null)
+
+  // The pick result (refs or quick-select kind) arrives after the viewport
+  // edge-pick tool closes; we render the floating panel when it is set.
+  const handlePickDone = useCallback(
+    (edges: FilletEdges): void => setDraft({ edges, radius: 1, style: 'round' }),
+    [],
+  )
+  const handlePickCancel = useCallback((): void => setDraft(null), [])
+
+  // Subscribe to the one-shot pick result exposed by the viewport tool.
+  useEffect(() => {
+    ;(window as any).__bf.onEdgePickDone = handlePickDone
+    ;(window as any).__bf.onEdgePickCancel = handlePickCancel
+    return () => {
+      delete (window as any).__bf.onEdgePickDone
+      delete (window as any).__bf.onEdgePickCancel
+    }
+  }, [handlePickDone, handlePickCancel])
+
+  const doc = useStore.getState().doc
+  const api = getBrepApi()
+  const support = api ? api.supported(doc, node.id) : null
+  const unsupported = !api || (support !== null && support.ok === false)
+
+  const startPick = useCallback(async () => {
+    const started = await (window as any).__bf?.startEdgePick?.(node.id)
+    if (!started) {
+      // Tool failed to start (no edges / unsupported): cancel the draft.
+      ;(window as any).__bf?.onEdgePickCancel?.()
+    }
+  }, [node.id])
+
+  const applyDraft = useCallback(() => {
+    if (!draft) return
+    const feature: FilletFeature = {
+      id: newId('f'),
+      edges: draft.edges,
+      radius: draft.radius,
+      style: draft.style,
+    }
+    updateNode(node.id, { fillets: [...(node.fillets ?? []), feature] })
+    setDraft(null)
+  }, [draft, node, updateNode])
+
+  const changeRadius = useCallback(
+    (fid: string, radius: number): void => {
+      const next = (node.fillets ?? []).map((f) => (f.id === fid ? { ...f, radius } : f))
+      updateNode(node.id, { fillets: next })
+    },
+    [node, updateNode],
+  )
+
+  const removeFillet = useCallback(
+    (fid: string): void => {
+      const next = (node.fillets ?? []).filter((f) => f.id !== fid)
+      updateNode(node.id, { fillets: next.length > 0 ? next : undefined })
+    },
+    [node, updateNode],
+  )
+
+  const error = errors[node.id]
+
+  return (
+    <div className="bf-section" data-bf="fillets">
+      <div className="bf-section-header">FILLETS</div>
+
+      {unsupported && (
+        <div style={{ fontSize: 11, color: '#a0aec0', padding: '2px 0' }}>
+          {!api ? 'B-rep fillets unavailable (API not loaded)' : (support as { reason: string }).reason}
+        </div>
+      )}
+
+      {!unsupported && (
+        <button
+          className="bf-btn"
+          style={{ width: '100%', marginBottom: 6 }}
+          onClick={startPick}
+        >
+          + Fillet edges
+        </button>
+      )}
+
+      {pending > 0 && (
+        <div style={{ fontSize: 11, color: '#4a5568', padding: '2px 0' }}>computing fillets…</div>
+      )}
+      {error && (
+        <div style={{ fontSize: 11, color: '#e5484d', padding: '2px 0' }}>{error}</div>
+      )}
+
+      {/* Existing fillets */}
+      {(node.fillets ?? []).map((f) => (
+        <div
+          key={f.id}
+          style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4, fontSize: 11 }}
+        >
+          <span style={{ flex: 1, color: '#2d3748' }}>{filletsLabel(f)}</span>
+          <input
+            type="number"
+            value={f.radius}
+            min={0.1}
+            step={0.5}
+            style={{ width: 48, fontSize: 11, padding: '2px 4px', border: '1px solid #dde3ea', borderRadius: 3 }}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value)
+              if (isFinite(v) && v > 0) changeRadius(f.id, v)
+            }}
+          />
+          <button
+            className="bf-btn-icon"
+            onClick={() => removeFillet(f.id)}
+            title="Remove fillet"
+            style={{ fontSize: 14, lineHeight: '14px' }}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+
+      {/* Floating draft panel (rendered after startPick resolves the result). */}
+      {draft && (
+        <div
+          style={{
+            position: 'absolute', left: 8, right: 8, top: 40,
+            background: '#fff', border: '1px solid #dde3ea', borderRadius: 6,
+            padding: 8, zIndex: 100, boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+          }}
+        >
+          <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+            {draft.edges.kind === 'refs' ? `${draft.edges.refs.length} edge(s) selected` : `Quick-select: ${draft.edges.kind}`}
+          </div>
+          <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
+            {(['all', 'top', 'bottom', 'vertical'] as const).map((k) => (
+              <button
+                key={k}
+                className="bf-btn"
+                style={{ flex: 1, fontSize: 10 }}
+                onClick={() => setDraft((d) => (d ? { ...d, edges: { kind: k } } : d))}
+              >
+                {k[0].toUpperCase() + k.slice(1)}
+              </button>
+            ))}
+          </div>
+          <NumberField
+            label="Radius"
+            value={draft.radius}
+            step={0.5}
+            unit="mm"
+            onChange={(v) => setDraft((d) => (d ? { ...d, radius: v } : d))}
+          />
+          <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
+            <button
+              className="bf-btn"
+              style={{ flex: 1 }}
+              onClick={() => setDraft((d) => (d ? { ...d, style: 'round' } : d))}
+            >
+              Round
+            </button>
+            <button
+              className="bf-btn"
+              style={{ flex: 1 }}
+              onClick={() => setDraft((d) => (d ? { ...d, style: 'chamfer' } : d))}
+            >
+              Chamfer
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: 4, marginTop: 8 }}>
+            <button className="bf-btn" style={{ flex: 1, background: '#1e88ff', color: '#fff', border: 'none' }} onClick={applyDraft}>
+              Apply
+            </button>
+            <button className="bf-btn" style={{ flex: 1 }} onClick={handlePickCancel}>
+              Cancel
+            </button>
+          </div>
         </div>
       )}
     </div>

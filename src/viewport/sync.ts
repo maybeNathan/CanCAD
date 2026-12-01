@@ -8,6 +8,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial'
 import { useStore } from '../model/store'
 import { evaluateWorld, worldBBox } from '../geometry/evaluate'
+import { useBrepStore } from '../geometry/brepStore'
 import { toBufferGeometry } from '../geometry/kernel'
 import { THEME, type ViewportScene } from './scene'
 import type { Doc, DocNode } from '../model/types'
@@ -289,12 +290,18 @@ export function createSync(scene: ViewportScene): ViewportSync {
   updateLineResolution()
 
   const unsub = useStore.subscribe(sync)
+  // B-rep fillet results arrive asynchronously: re-sync (same rebuild path as
+  // doc changes) whenever a worker mesh resolves and bumps the version.
+  const unsubBrep = useBrepStore.subscribe((state, prev) => {
+    if (state.version !== prev.version) sync()
+  })
   sync()
 
   const dispose = (): void => {
     if (disposed) return
     disposed = true
     unsub()
+    unsubBrep()
     for (const entry of entries.values()) disposeEntry(entry)
     entries.clear()
     if (selectionBoxLines) {

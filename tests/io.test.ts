@@ -505,33 +505,33 @@ describe('autosave', () => {
 // ── exportDoc ───────────────────────────────────────────────────────────────
 
 describe('exportDoc', () => {
-  it('exports STL binary', () => {
+  it('exports STL binary', async () => {
     const doc = makeBoxDoc([20, 20, 20])
-    const result = exportDoc(doc, 'stl')
+    const result = await exportDoc(doc, 'stl')
     expect(result.filename).toBe('box-test.stl')
     expect(result.mime).toBe('application/sla')
     expect(result.data.byteLength).toBeGreaterThan(0)
   })
 
-  it('exports STL ASCII', () => {
+  it('exports STL ASCII', async () => {
     const doc = makeBoxDoc([20, 20, 20])
-    const result = exportDoc(doc, 'stl-ascii')
+    const result = await exportDoc(doc, 'stl-ascii')
     expect(result.filename).toBe('box-test.stl')
     expect(typeof result.data).toBe('string')
     expect((result.data as string).includes('solid')).toBe(true)
   })
 
-  it('exports OBJ', () => {
+  it('exports OBJ', async () => {
     const doc = makeBoxDoc([20, 20, 20])
-    const result = exportDoc(doc, 'obj')
+    const result = await exportDoc(doc, 'obj')
     expect(result.filename).toBe('box-test.obj')
     expect(typeof result.data).toBe('string')
     expect((result.data as string).includes('f ')).toBe(true)
   })
 
-  it('exports 3MF', () => {
+  it('exports 3MF', async () => {
     const doc = makeBoxDoc([20, 20, 20])
-    const result = exportDoc(doc, '3mf')
+    const result = await exportDoc(doc, '3mf')
     expect(result.filename).toBe('box-test.3mf')
     expect(result.mime).toBe('model/3mf')
     const data = result.data as Uint8Array
@@ -539,12 +539,12 @@ describe('exportDoc', () => {
     expect(data[1]).toBe(0x4b)
   })
 
-  it('throws on empty doc', () => {
+  it('throws on empty doc', async () => {
     const doc = emptyDoc('empty')
-    expect(() => exportDoc(doc, 'stl')).toThrow('Nothing to export')
+    await expect(exportDoc(doc, 'stl')).rejects.toThrow('Nothing to export')
   })
 
-  it('sanitizes filename', () => {
+  it('sanitizes filename', async () => {
     const doc = emptyDoc('my design <test>')
     const id = 'box_0'
     const node: ShapeNode = {
@@ -556,7 +556,7 @@ describe('exportDoc', () => {
     }
     doc.nodes[id] = node
     doc.rootOrder = [id]
-    const result = exportDoc(doc, 'stl')
+    const result = await exportDoc(doc, 'stl')
     expect(result.filename).toBe('my design _test_.stl')
   })
 })

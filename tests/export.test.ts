@@ -148,20 +148,20 @@ describe('buildZip', () => {
 // ── exportPartsZip ───────────────────────────────────────────────────────────
 
 describe('exportPartsZip', () => {
-  it('throws when no parts to export', () => {
+  it('throws when no parts to export', async () => {
     const doc = makeDoc([], ['a'])
-    expect(() => exportPartsZip(doc)).toThrow('No parts to export')
+    await expect(exportPartsZip(doc)).rejects.toThrow('No parts to export')
   })
 
-  it('throws when all parts have empty geometry', () => {
+  it('throws when all parts have empty geometry', async () => {
     // An empty doc has no shapes, so all rootOrder entries would be missing
     const doc = makeDoc([], ['missing'])
-    expect(() => exportPartsZip(doc)).toThrow()
+    await expect(exportPartsZip(doc)).rejects.toThrow()
   })
 
-  it('produces a zip for a single shape', () => {
+  it('produces a zip for a single shape', async () => {
     const doc = makeDoc([shape('a', 'box', [10, 10, 10])], ['a'])
-    const result = exportPartsZip(doc, 'stl')
+    const result = await exportPartsZip(doc, 'stl')
     expect(result.filename).toBe('test-export_parts.zip')
     expect(result.mime).toBe('application/zip')
     expect(result.data instanceof ArrayBuffer).toBe(true)

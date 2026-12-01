@@ -208,25 +208,36 @@ export default function Toolbar() {
     e.target.value = '' // allow re-importing the same file
   }, [handleImportFile])
 
-  const handleExport = useCallback(async (format: 'stl' | 'stl-ascii' | 'obj' | '3mf' | '3mf-color' | 'obj-mtl-zip') => {
+  const handleExport = useCallback(async (format: 'stl' | 'stl-ascii' | 'obj' | '3mf' | '3mf-color' | 'obj-mtl-zip' | 'step') => {
+    setExportOpen(false)
+    // B-rep fillets compute asynchronously; toast while we wait for meshes.
+    const hasFillets = doc.rootOrder.some((id) => {
+      const n = doc.nodes[id]
+      return n && n.fillets && n.fillets.length > 0
+    })
+    if (hasFillets) addToast('Computing fillets…', 'info')
     try {
       const ids = selection.length > 0 ? selection : undefined
-      const result = exportDoc(doc, format, ids)
+      const result = await exportDoc(doc, format, ids)
       downloadBlob(result.data as BlobPart, result.filename, result.mime)
     } catch (e) {
       addToast(e instanceof Error ? e.message : 'Export failed', 'error')
     }
-    setExportOpen(false)
   }, [doc, selection, addToast])
 
-  const handleExportPartsZip = useCallback(() => {
+  const handleExportPartsZip = useCallback(async () => {
+    setExportOpen(false)
+    const hasFillets = doc.rootOrder.some((id) => {
+      const n = doc.nodes[id]
+      return n && n.fillets && n.fillets.length > 0
+    })
+    if (hasFillets) addToast('Computing fillets…', 'info')
     try {
-      const result = exportPartsZip(doc, 'stl')
+      const result = await exportPartsZip(doc, 'stl')
       downloadBlob(result.data as BlobPart, result.filename, result.mime)
     } catch (e) {
       addToast(e instanceof Error ? e.message : 'Export failed', 'error')
     }
-    setExportOpen(false)
   }, [doc, addToast])
 
   // ── Edit actions ──────────────────────────────────────────────────
@@ -473,6 +484,13 @@ export default function Toolbar() {
               onClick={() => handleExport('obj-mtl-zip')}
             >
               OBJ + MTL (ZIP)
+            </button>
+            <button
+              className="bf-btn"
+              style={{ width: '100%', borderRadius: 0, justifyContent: 'flex-start', padding: '6px 12px', border: 'none', background: 'transparent', borderBottom: '1px solid #f0f2f5' }}
+              onClick={() => handleExport('step')}
+            >
+              STEP (.step)
             </button>
             <button
               className="bf-btn"

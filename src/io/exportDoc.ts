@@ -7,9 +7,10 @@ import { writeZip, crc32 } from './zip'
 import { meshFromManifold, exportSTLBinary, exportSTLAscii } from './stl'
 import { exportOBJ, exportOBJWithMTL } from './obj'
 import { export3MF, export3MFColored } from './threemf'
+import { flushBrep, getBrepApi } from '../geometry/brepRouting'
 import type { Doc, DocNode, GroupNode, ShapeNode } from '../model/types'
 
-export type ExportFormat = 'stl' | 'stl-ascii' | 'obj' | '3mf' | '3mf-color' | 'obj-mtl-zip'
+export type ExportFormat = 'stl' | 'stl-ascii' | 'obj' | '3mf' | '3mf-color' | 'obj-mtl-zip' | 'step'
 
 export interface ExportResult {
   data: ArrayBuffer | string | Uint8Array
@@ -21,12 +22,29 @@ export interface ExportResult {
  * Export the selected nodes (or all top-level non-hidden non-hole nodes)
  * from a Doc into the requested format.
  */
-export function exportDoc(
+export async function exportDoc(
   doc: Doc,
   format: ExportFormat,
   ids?: string[],
-): ExportResult {
+): Promise<ExportResult> {
   const baseName = sanitizeFilename(doc.name || 'untitled')
+
+  // Await any in-flight B-rep fillet meshes so the exported geometry matches
+  // what the user sees (no-op for docs without fillets).
+  await flushBrep(doc)
+
+  if (format === 'step') {
+    const api = getBrepApi()
+    if (!api) throw new Error('STEP export requires the B-rep API')
+    const partIds = ids ?? collectParts(doc).map((p) => p.id)
+    if (partIds.length === 0) throw new Error('Nothing to export')
+    const data = await api.step(doc, partIds)
+    return {
+      data,
+      filename: `${baseName}.step`,
+      mime: 'application/step',
+    }
+  }
 
   const manifold = exportManifold(doc, ids)
   const mesh = meshFromManifold(manifold)
@@ -102,6 +120,8 @@ function formatExt(format: ExportFormat): string {
       return '3mf'
     case 'obj-mtl-zip':
       return 'zip'
+    case 'step':
+      return 'step'
   }
 }
 
@@ -141,10 +161,13 @@ export function buildZip(files: Array<{ name: string; data: Uint8Array }>): Uint
 }
 export { crc32 }
 
-export function exportPartsZip(
+export async function exportPartsZip(
   doc: Doc,
   format: 'stl' | 'stl-ascii' = 'stl',
-): ExportResult {
+): Promise<ExportResult> {
+  // Ensure B-rep fillet meshes are ready before evaluating part geometry.
+  await flushBrep(doc)
+
   const parts = collectParts(doc)
   if (parts.length === 0) {
     throw new Error('No parts to export')

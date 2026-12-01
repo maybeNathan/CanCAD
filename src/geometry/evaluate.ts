@@ -6,7 +6,9 @@ import * as THREE from 'three'
 import { getWasm } from './kernel'
 export { getWasm }
 import { SHAPES } from './shapes'
-import type { Doc, DocNode, GroupNode, ShapeNode, Vec3 } from '../model/types'
+import { getBrepApi, requestBrepMesh } from './brepRouting'
+import { useBrepStore } from './brepStore'
+import type { Doc, DocNode, GroupNode, MeshAsset, ShapeNode, Vec3 } from '../model/types'
 
 const DEG2RAD = Math.PI / 180
 
@@ -96,7 +98,13 @@ export function evaluateLocal(doc: Doc, id: string): any {
     return empty
   }
   const wasm = getWasm()
-  const hash = nodeHash(node, doc)
+  const nodeHashStr = nodeHash(node, doc)
+  // Filleted nodes depend on the async B-rep result: fold the global version
+  // counter into the hash so the cache refreshes exactly when a fillet mesh
+  // resolves. Unfilleted nodes keep the plain content hash (zero change).
+  const hash = node.fillets && node.fillets.length > 0
+    ? `${nodeHashStr}|brep:${useBrepStore.getState().version}`
+    : nodeHashStr
   const entry = cache.get(id)
   if (entry && entry.hash === hash) return entry.manifold
 
@@ -115,6 +123,17 @@ export function evaluateLocal(doc: Doc, id: string): any {
 }
 
 function buildLocal(node: DocNode, doc: Doc, wasm: any): any {
+  // B-rep fillets: if this node has fillets and a B-rep API is wired in, ask
+  // for the filleted mesh. When the worker result is not ready yet (or the
+  // subtree is unsupported) we fall back to the normal unfilleted geometry —
+  // the version counter in the cache hash re-runs this build once it arrives.
+  const fillets = node.fillets
+  const brepApi = getBrepApi()
+  if (fillets && fillets.length > 0 && brepApi && brepApi.supported(doc, node.id).ok) {
+    const mesh = requestBrepMesh(doc, node.id)
+    if (mesh) return meshToManifold(wasm, mesh)
+  }
+
   if (node.type === 'shape') {
     const def = SHAPES[(node as ShapeNode).kind]
     if (!def) return emptyManifold(wasm)
@@ -154,6 +173,30 @@ function ManifoldUnion(wasm: any, list: any[]): any {
 
 function emptyManifold(wasm: any): any {
   return wasm.Manifold.cube([0, 0, 0])
+}
+
+// Convert an async B-rep tessellation (MeshAsset) into a manifold-3d Manifold
+// in the node's local frame (the worker returns local-frame geometry).
+// Non-manifold input (should not happen with OpenCascade output) falls back to
+// the convex hull of the points.
+function meshToManifold(wasm: any, asset: MeshAsset): any {
+  const { Manifold, Mesh } = wasm
+  const mesh = new Mesh({
+    numProp: 3,
+    vertProperties: Float32Array.from(asset.positions),
+    triVerts: Uint32Array.from(asset.indices),
+  })
+  mesh.merge()
+  try {
+    return new Manifold(mesh)
+  } catch (err) {
+    console.warn('brepRouting: non-manifold fillet result, falling back to hull:', err)
+    const points: Vec3[] = []
+    for (let i = 0; i < asset.positions.length; i += 3) {
+      points.push([asset.positions[i], asset.positions[i + 1], asset.positions[i + 2]])
+    }
+    return Manifold.hull(points)
+  }
 }
 
 // Geometry in world space — returns a NEW manifold the caller must delete() (not cached — cheap transform of the cached local).

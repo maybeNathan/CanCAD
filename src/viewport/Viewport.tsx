@@ -13,6 +13,7 @@ import { createDropHandlers } from './drop'
 import { createViewCube, type ViewCubeHandle } from './ViewCube'
 import { createWorkplane } from './workplane'
 import { createRuler } from './ruler'
+import { createEdgePick, type EdgePick } from './edgePick'
 import { THEME } from './scene'
 
 const BTN_STYLE: React.CSSProperties = {
@@ -55,6 +56,10 @@ export default function Viewport() {
     // Ruler tool (R): registered after workplane with capture=true so it wins
     // over selection/handles when placing the origin.
     const ruler = createRuler(scene)
+    // Edge-pick tool (B-rep fillets): registered after ruler with capture=true
+    // so it wins over selection/handles while active. Handles and selection
+    // check __bf.debugEdgePick (see handles.ts / selection.ts).
+    const edgePick = createEdgePick(scene)
     const dropHandlers = createDropHandlers(scene)
     const viewCube = createViewCube(scene, container)
     const containerEl = container
@@ -63,6 +68,10 @@ export default function Viewport() {
     ;(window as any).__bfSetGizmoMode = (mode: 'translate' | 'rotate') => gizmo.setMode(mode)
     // Workplane tool toggle (toolbar button / W key / e2e).
     ;(window as any).__bf.setWorkplaneTool = (v: boolean) => workplane.setActive(v)
+    // Edge-pick control (Inspector "+ Fillet edges" / e2e).
+    ;(window as any).__bf.startEdgePick = (id: string): Promise<boolean> => edgePick.start(id)
+    ;(window as any).__bf.stopEdgePick = (): void => edgePick.stop()
+    ;(window as any).__bf.applyEdgePick = (): void => edgePick.apply()
     // Expose the scene so App's quick-add buttons can call placeNewShape, and
     // bind __bf.setView directly onto the live object (the module-level literal
     // in App.tsx is replaced on remount).
@@ -182,11 +191,15 @@ export default function Viewport() {
       handles.dispose()
       workplane.dispose()
       ruler.dispose()
+      edgePick.dispose()
       viewCube.dispose()
       containerEl.removeEventListener('dragover', dropHandlers.onDragOver)
       containerEl.removeEventListener('drop', dropHandlers.onDrop)
       delete (window as any).__bfSetGizmoMode
       delete (window as any).__bf.setWorkplaneTool
+      delete (window as any).__bf.startEdgePick
+      delete (window as any).__bf.stopEdgePick
+      delete (window as any).__bf.applyEdgePick
       delete (window as any).__bfViewportSetView
       delete (window as any).__bf.setViewport
       delete (window as any).__bf.viewportScene

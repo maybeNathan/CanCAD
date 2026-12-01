@@ -13,7 +13,7 @@ import {
   isReady,
 } from './core'
 
-import { brepStatus, brepBuild, brepEdges } from './client'
+import { brepStatus, brepBuild, brepEdges, brepStep } from './client'
 
 // ---------- Browser implementation (worker-based) ----------
 
@@ -55,38 +55,12 @@ export function createBrepApi(): BrepApi {
     },
 
     async step(doc, ids) {
-      const recipes = ids.map(id => buildRecipe(doc, id, { includeOwnFillets: true, frame: 'world' }))
-      // Send to worker for STEP export
-      const worker = ensureWorker()
-      const id = `step-${Date.now()}`
-      return new Promise<Uint8Array>((resolve, reject) => {
-        const handler = (ev: MessageEvent) => {
-          const reply = ev.data
-          if (reply.id === id) {
-            worker.removeEventListener('message', handler)
-            if (reply.ok && reply.step) {
-              resolve(reply.step)
-            } else {
-              reject(new Error(reply.error ?? 'step failed'))
-            }
-          }
-        }
-        worker.addEventListener('message', handler)
-        // Post step request
-        // We need to use the pendingMap from client.ts... but it's private.
-        // Instead, just use a direct postMessage.
-        ;(worker as any).postMessage({ op: 'step', id, recipes })
-      })
+      const recipes = ids.map((id) => buildRecipe(doc, id, { includeOwnFillets: true, frame: 'world' }))
+      return brepStep(recipes)
     },
   }
 }
 
-function ensureWorker(): Worker {
-  // Reuse the worker from client.ts if available, otherwise create one.
-  // The client module manages its own worker, so we need to access it.
-  // For simplicity, we'll just use the worker URL directly.
-  return new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
-}
 
 // ---------- Node implementation (direct, no worker) ----------
 

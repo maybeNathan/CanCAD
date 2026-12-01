@@ -99,7 +99,7 @@ function ensureWorker(): Worker {
 let workerReady: Promise<void> | null = null
 const REQUEST_TIMEOUT_MS = 20_000
 
-function request(recipe: Recipe, op: 'build' | 'edges'): Promise<OkReply> {
+function request(recipe: Recipe | Recipe[], op: 'build' | 'edges' | 'step'): Promise<OkReply> {
   if (!workerReady) ensureWorker()
   return workerReady!.then(() => {
     const id = `req-${nextId++}`
@@ -117,7 +117,7 @@ function request(recipe: Recipe, op: 'build' | 'edges'): Promise<OkReply> {
         resolve: (v: OkReply) => { clearTimeout(timer); resolve(v) },
         reject: (e: Error) => { clearTimeout(timer); reject(e) },
       })
-      worker!.postMessage({ op, id, recipe })
+      worker!.postMessage(op === 'step' ? { op, id, recipes: recipe } : { op, id, recipe })
     })
   })
 }
@@ -132,4 +132,11 @@ export async function brepEdges(recipe: Recipe): Promise<EdgesResult> {
   const reply = await request(recipe, 'edges')
   if (!reply.edges) throw new Error('edges reply missing edges')
   return { edges: reply.edges, ms: reply.ms }
+}
+
+/** STEP export of several recipes through the shared worker (waits for OpenCascade init). */
+export async function brepStep(recipes: Recipe[]): Promise<Uint8Array> {
+  const reply: any = await request(recipes, 'step')
+  if (!reply.step) throw new Error('STEP reply missing data')
+  return reply.step as Uint8Array
 }

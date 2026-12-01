@@ -1,6 +1,6 @@
 // BoolForge — Inspector panel (right side, below ShapeLibrary).
 // Shows properties of the selected node(s).
-import { useState, useCallback, useRef, useEffect } from 'react'
+import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { useStore } from '../../model/store'
 import { SHAPES } from '../../geometry/shapes'
 import { worldBBox } from '../../geometry/evaluate'
@@ -16,15 +16,15 @@ const PRESET_COLORS = [
 ]
 
 // SVG icons for align buttons
-const ALIGN_MIN = <svg viewBox="0 0 16 16"><rect x="2" y="4" width="3" height="8" fill="currentColor" rx="0.5"/><rect x="11" y="2" width="3" height="12" fill="currentColor" rx="0.5"/></svg>
-const ALIGN_CX = <svg viewBox="0 0 16 16"><rect x="2" y="2" width="3" height="12" fill="currentColor" rx="0.5"/><rect x="11" y="4" width="3" height="8" fill="currentColor" rx="0.5"/></svg>
-const ALIGN_MAX = <svg viewBox="0 0 16 16"><rect x="2" y="2" width="3" height="12" fill="currentColor" rx="0.5"/><rect x="11" y="4" width="3" height="8" fill="currentColor" rx="0.5"/></svg>
+const ALIGN_MIN = <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="4" width="3" height="8" rx="0.5"/><rect x="11" y="2" width="3" height="12" rx="0.5"/></svg>
+const ALIGN_CX = <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="3" height="12" rx="0.5"/><rect x="11" y="4" width="3" height="8" rx="0.5"/></svg>
+const ALIGN_MAX = <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="3" height="12" rx="0.5"/><rect x="11" y="4" width="3" height="8" rx="0.5"/></svg>
 
 // Eye and lock icons as JSX
-const EYE_ON = <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 3C3.5 3 1 8 1 8s2.5 5 7 5 7-5 7-5-2.5-5-7-5zm0 8a3 3 0 110-6 3 3 0 010 6z"/></svg>
-const EYE_OFF = <svg viewBox="0 0 16 16" fill="currentColor"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5zm7-3a3 3 0 100 6 3 3 0 000-6z"/></svg>
-const LOCK_ON = <svg viewBox="0 0 16 16" fill="currentColor"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm1 6a1 1 0 102 0 1 1 0 00-2 0zm4 0a1 1 0 102 0 1 1 0 00-2 0z"/></svg>
-const LOCK_OFF = <svg viewBox="0 0 16 16" fill="currentColor"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm2 6a1 1 0 102 0 1 1 0 00-2 0z"/></svg>
+const EYE_ON = <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 3C3.5 3 1 8 1 8s2.5 5 7 5 7-5 7-5-2.5-5-7-5zm0 8a3 3 0 110-6 3 3 0 010 6z"/></svg>
+const EYE_OFF = <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5zm7-3a3 3 0 100 6 3 3 0 000-6z"/></svg>
+const LOCK_ON = <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm1 6a1 1 0 102 0 1 1 0 00-2 0zm4 0a1 1 0 102 0 1 1 0 00-2 0z"/></svg>
+const LOCK_OFF = <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm2 6a1 1 0 102 0 1 1 0 00-2 0z"/></svg>
 
 export default function Inspector() {
   const doc = useStore((s) => s.doc)
@@ -137,7 +137,7 @@ function ShapeInspector({
   }, [node.id, updateNode, onShowPaletteChange])
 
   return (
-    <div className="bf-panel">
+    <div className="bf-panel" style={{ border: 'none', borderRadius: 0, height: '100%' }}>
       {/* Header */}
       <div className="bf-inspector-header">
         <input
@@ -217,9 +217,9 @@ function ShapeInspector({
       {/* Rotation */}
       <div className="bf-section">
         <div className="bf-section-header">Rotation (deg)</div>
-        <NumberField label="X" value={node.transform.rotation[0]} step={gridStep} onChange={(v) => handleRotChange(0, v)} />
-        <NumberField label="Y" value={node.transform.rotation[1]} step={gridStep} onChange={(v) => handleRotChange(1, v)} />
-        <NumberField label="Z" value={node.transform.rotation[2]} step={gridStep} onChange={(v) => handleRotChange(2, v)} />
+        <NumberField label="X" value={node.transform.rotation[0]} step={gridStep} unit="°" onChange={(v) => handleRotChange(0, v)} />
+        <NumberField label="Y" value={node.transform.rotation[1]} step={gridStep} unit="°" onChange={(v) => handleRotChange(1, v)} />
+        <NumberField label="Z" value={node.transform.rotation[2]} step={gridStep} unit="°" onChange={(v) => handleRotChange(2, v)} />
       </div>
 
       {/* Shape-specific params */}
@@ -259,7 +259,7 @@ function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number 
   }
 
   return (
-    <div className="bf-panel">
+    <div className="bf-panel" style={{ border: 'none', borderRadius: 0, height: '100%' }}>
       <div className="bf-inspector-header">
         <input
           className="bf-inspector-name"
@@ -284,9 +284,9 @@ function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number 
 
       <div className="bf-section">
         <div className="bf-section-header">Rotation (deg)</div>
-        <NumberField label="X" value={node.transform.rotation[0]} step={gridStep} onChange={(v) => handleRotChange(0, v)} />
-        <NumberField label="Y" value={node.transform.rotation[1]} step={gridStep} onChange={(v) => handleRotChange(1, v)} />
-        <NumberField label="Z" value={node.transform.rotation[2]} step={gridStep} onChange={(v) => handleRotChange(2, v)} />
+        <NumberField label="X" value={node.transform.rotation[0]} step={gridStep} unit="°" onChange={(v) => handleRotChange(0, v)} />
+        <NumberField label="Y" value={node.transform.rotation[1]} step={gridStep} unit="°" onChange={(v) => handleRotChange(1, v)} />
+        <NumberField label="Z" value={node.transform.rotation[2]} step={gridStep} unit="°" onChange={(v) => handleRotChange(2, v)} />
       </div>
 
       <div className="bf-section">
@@ -353,7 +353,7 @@ function MultiInspector({
   }
 
   return (
-    <div className="bf-panel">
+    <div className="bf-panel" style={{ border: 'none', borderRadius: 0, height: '100%' }}>
       <div className="bf-section">
         <div className="bf-section-header">{ids.length} objects selected</div>
       </div>
@@ -419,10 +419,11 @@ function MultiInspector({
 
 // ── Field components ───────────────────────────────────────────────
 
-function NumberField({ label, value, step, onChange }: {
+function NumberField({ label, value, step, unit = 'mm', onChange }: {
   label: string
   value: number
   step: number
+  unit?: string
   onChange: (v: number) => void
 }) {
   const [draft, setDraft] = useState(String(value))
@@ -455,7 +456,7 @@ function NumberField({ label, value, step, onChange }: {
         onBlur={commit}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur() } }}
       />
-      <span className="bf-input-unit">mm</span>
+      <span className="bf-input-unit">{unit}</span>
     </div>
   )
 }

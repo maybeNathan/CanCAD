@@ -1,14 +1,12 @@
 // BoolForge — Shape Library panel (right side).
 // Grid of shape tiles; click or drag to add shapes.
 import { useState } from 'react'
-import { useStore } from '../../model/store'
-import { SHAPE_LIST, SHAPES } from '../../geometry/shapes'
+import { SHAPE_LIST } from '../../geometry/shapes'
 import type { ShapeKind } from '../../model/types'
 import { ShapeIcon } from './icons'
 import './panels.css'
 
 export default function ShapeLibrary() {
-  const addShape = useStore((s) => s.addShape)
   const [dragging, setDragging] = useState<string | null>(null)
 
   const groups = { basic: [] as typeof SHAPE_LIST, extra: [] as typeof SHAPE_LIST, text: [] as typeof SHAPE_LIST }
@@ -18,17 +16,10 @@ export default function ShapeLibrary() {
   }
 
   const handleAdd = (kind: ShapeKind) => {
-    const def = SHAPES[kind]
-    if (!def) return
-    const n = Object.values(useStore.getState().doc.nodes).filter((n) => n.parentId === null).length
-    const x = 25 * (n % 6)
-    const y = -25 * Math.floor(n / 6)
-    addShape({
-      kind,
-      size: def.defaultSize,
-      color: def.defaultColor,
-      transform: { position: [x, y, 0] as [number, number, number], rotation: [0, 0, 0] as [number, number, number] },
-    })
+    // Smart placement: screen-center workplane hit, snapped, spirals away
+    // from existing nodes (see placeNewShape). Falls back to origin if the
+    // viewport scene is not mounted yet.
+    void (window as any).__bf?.placeNewShape?.(kind)
   }
 
   const handleDragStart = (kind: ShapeKind, e: React.DragEvent) => {
@@ -42,7 +33,7 @@ export default function ShapeLibrary() {
   }
 
   return (
-    <div className="bf-panel">
+    <div className="bf-panel" style={{ border: 'none', borderRadius: 0, height: '100%' }}>
       {Object.entries(groups).map(([cat, defs]) => {
         if (defs.length === 0) return null
         return (

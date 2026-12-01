@@ -116,7 +116,10 @@ export function createGizmo(scene: ViewportScene): ViewportGizmo {
   }
   transform.addEventListener('objectChange', onObjectChange)
 
-  // Keep the gizmo attached to the current single selection.
+  // Keep the gizmo attached — but only for a single selected GROUP.
+  // Tinkercad-style: a lone shape gets resize/rotate/lift handles instead of
+  // an XYZ arrow gizmo (see handles.ts); groups have no handles yet, so they
+  // keep the gizmo.
   const unsub = useStore.subscribe(() => {
     if (disposed) return
     const state = useStore.getState()
@@ -127,8 +130,8 @@ export function createGizmo(scene: ViewportScene): ViewportGizmo {
     }
     const id = sel[0]
     const node = state.doc.nodes[id]
-    if (!node) {
-      detach()
+    if (!node || node.type !== 'group') {
+      if (attachedId) detach()
       return
     }
     if (attachedId !== id) {
@@ -136,9 +139,10 @@ export function createGizmo(scene: ViewportScene): ViewportGizmo {
     }
     applySnap()
   })
-  // Initial attach.
+  // Initial attach (groups only — shapes use resize/rotate/lift handles).
   const initialSel = useStore.getState().selection
-  if (initialSel.length === 1) attachToNode(initialSel[0])
+  const initialNode = initialSel.length === 1 ? useStore.getState().doc.nodes[initialSel[0]] : null
+  if (initialNode && initialNode.type === 'group') attachToNode(initialSel[0])
 
   const setMode = (mode: 'translate' | 'rotate'): void => {
     transform.setMode(mode)

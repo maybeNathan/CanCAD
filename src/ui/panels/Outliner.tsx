@@ -5,13 +5,13 @@ import { useStore } from '../../model/store'
 import type { DocNode, GroupNode } from '../../model/types'
 import './panels.css'
 
-// SVG icons
-const EYE_ON = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 3C3.5 3 1 8 1 8s2.5 5 7 5 7-5 7-5-2.5-5-7-5zm0 8a3 3 0 110-6 3 3 0 010 6z"/></svg>`
-const EYE_OFF = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M13.9 2.1C11.5.4 9 0 8 0 3.5 0 1 8 1 8s2.5 5 7 5c1.2 0 2.3-.3 3.3-.8l3.2 3.2 1.1-1.1L13.9 2.1zM8 11a3 3 0 110-6 3 3 0 010 6zm4.2-4.8l-1.3-1.3c.1-.3.1-.6.1-.9 0-1.7-1.3-3-3-3-.3 0-.6 0-.9.1L12.2 7c.1-.3.1-.6.1-.9 0-.3 0-.6-.1-.9l1.3 1.3c.3.5.5 1 .5 1s-2.5 5-7 5c-.3 0-.6 0-.9-.1l1.5 1.5c.3 0 .6.1.9.1 4.5 0 7-5 7-5 0 0-.2-.5-.5-1z"/></svg>`
-const LOCK_ON = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm1 6a1 1 0 102 0 1 1 0 00-2 0zm4 0a1 1 0 102 0 1 1 0 00-2 0z"/></svg>`
-const LOCK_OFF = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm2 6a1 1 0 102 0 1 1 0 00-2 0z"/></svg>`
-const CARET = `<svg viewBox="0 0 12 12" fill="currentColor"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
-const CARET_OPEN = `<svg viewBox="0 0 12 12" fill="currentColor"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+// SVG icons (JSX elements — rendered via <button>{icon}</button>)
+const EYE_ON = <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 3C3.5 3 1 8 1 8s2.5 5 7 5 7-5 7-5-2.5-5-7-5zm0 8a3 3 0 110-6 3 3 0 010 6z"/></svg>
+const EYE_OFF = <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.9 2.1C11.5.4 9 0 8 0 3.5 0 1 8 1 8s2.5 5 7 5c1.2 0 2.3-.3 3.3-.8l3.2 3.2 1.1-1.1L13.9 2.1zM8 11a3 3 0 110-6 3 3 0 010 6zm4.2-4.8l-1.3-1.3c.1-.3.1-.6.1-.9 0-1.7-1.3-3-3-3-.3 0-.6 0-.9.1L12.2 7c.1-.3.1-.6.1-.9 0-.3 0-.6-.1-.9l1.3 1.3c.3.5.5 1 .5 1s-2.5 5-7 5c-.3 0-.6 0-.9-.1l1.5 1.5c.3 0 .6.1.9.1 4.5 0 7-5 7-5 0 0-.2-.5-.5-1z"/></svg>
+const LOCK_ON = <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm1 6a1 1 0 102 0 1 1 0 00-2 0zm4 0a1 1 0 102 0 1 1 0 00-2 0z"/></svg>
+const LOCK_OFF = <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm2 6a1 1 0 102 0 1 1 0 00-2 0z"/></svg>
+const CARET = <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+const CARET_OPEN = <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
 
 export default function Outliner() {
   const doc = useStore((s) => s.doc)
@@ -151,8 +151,8 @@ export default function Outliner() {
   }
 
   return (
-    <div className="bf-panel">
-      <div className="bf-section">
+    <div className="bf-panel" style={{ border: 'none', borderRadius: 0, height: '100%' }}>
+      <div className="bf-section" style={{ borderBottom: '1px solid #eef1f5' }}>
         <div className="bf-section-header">Outliner</div>
       </div>
       <div className="bf-outliner">

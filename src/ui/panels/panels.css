@@ -1,0 +1,594 @@
+/* BoolForge panels — Tinkercad-like light UI */
+
+:root {
+  --bf-bg: #ffffff;
+  --bf-border: #dde3ea;
+  --bf-header: #6b7785;
+  --bf-accent: #1e88ff;
+  --bf-danger: #e5484d;
+  --bf-input-border: #cfd8e3;
+  --bf-input-radius: 4px;
+  --bf-input-height: 26px;
+  --bf-select-bg: #e8f2ff;
+  --bf-font: system-ui, -apple-system, sans-serif;
+  --bf-font-size: 13px;
+}
+
+/* ── Reset within panels ──────────────────────────────────────────── */
+.bf-panel * {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+.bf-panel {
+  font-family: var(--bf-font);
+  font-size: var(--bf-font-size);
+  color: #1a1a2e;
+  background: var(--bf-bg);
+  border: 1px solid var(--bf-border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* ── Section headers ──────────────────────────────────────────────── */
+.bf-section {
+  padding: 8px 10px 4px;
+}
+
+.bf-section-header {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--bf-header);
+  margin-bottom: 6px;
+}
+
+/* ── Inputs ───────────────────────────────────────────────────────── */
+.bf-input {
+  width: 100%;
+  height: var(--bf-input-height);
+  border: 1px solid var(--bf-input-border);
+  border-radius: var(--bf-input-radius);
+  padding: 0 6px;
+  font: inherit;
+  font-size: 12px;
+  line-height: var(--bf-input-height);
+  background: #fff;
+  color: inherit;
+  outline: none;
+}
+
+.bf-input:focus {
+  border-color: var(--bf-accent);
+  box-shadow: 0 0 0 1px var(--bf-accent);
+}
+
+.bf-input-sm {
+  width: 60px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.bf-input-unit {
+  font-size: 11px;
+  color: var(--bf-header);
+  margin-right: 4px;
+  flex-shrink: 0;
+  line-height: var(--bf-input-height);
+}
+
+.bf-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.bf-field-label {
+  font-size: 12px;
+  color: var(--bf-header);
+  width: 18px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────── */
+.bf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: var(--bf-input-height);
+  padding: 0 8px;
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-input-radius);
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bf-btn:hover {
+  background: #f4f6f8;
+}
+
+.bf-btn:active {
+  background: #e8ecf0;
+}
+
+.bf-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bf-btn-accent {
+  background: var(--bf-accent);
+  color: #fff;
+  border-color: var(--bf-accent);
+}
+
+.bf-btn-accent:hover {
+  background: #1670d6;
+}
+
+.bf-btn-danger {
+  color: var(--bf-danger);
+}
+
+.bf-btn-icon {
+  width: var(--bf-input-height);
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: var(--bf-input-radius);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bf-btn-icon:hover {
+  background: #f0f3f6;
+}
+
+/* ── Toolbar ──────────────────────────────────────────────────────── */
+.bf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--bf-border);
+  background: #fafbfc;
+  flex-shrink: 0;
+}
+
+.bf-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bf-toolbar-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--bf-border);
+  margin: 0 4px;
+}
+
+.bf-toolbar .bf-btn {
+  height: 26px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.bf-toolbar .bf-btn-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.bf-toolbar .bf-btn-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bf-design-name {
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: inherit;
+  padding: 2px 4px;
+  border-radius: 3px;
+  min-width: 100px;
+  outline: none;
+}
+
+.bf-design-name:hover {
+  background: #e8ecf0;
+}
+
+.bf-design-name:focus {
+  background: #fff;
+  border: 1px solid var(--bf-accent);
+  box-shadow: 0 0 0 1px var(--bf-accent);
+}
+
+/* ── Shape library ────────────────────────────────────────────────── */
+.bf-shape-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 8px;
+}
+
+.bf-shape-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: grab;
+  background: #fafbfc;
+}
+
+.bf-shape-tile:hover {
+  border-color: var(--bf-accent);
+  background: #f0f6ff;
+}
+
+.bf-shape-tile:active {
+  cursor: grabbing;
+}
+
+.bf-shape-tile svg {
+  width: 56px;
+  height: 56px;
+}
+
+.bf-shape-tile-label {
+  font-size: 10px;
+  text-align: center;
+  color: #555;
+  line-height: 1.1;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Inspector ────────────────────────────────────────────────────── */
+.bf-inspector-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--bf-border);
+}
+
+.bf-inspector-name {
+  flex: 1;
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-input-radius);
+  padding: 0 6px;
+  height: var(--bf-input-height);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+  background: #fff;
+}
+
+.bf-inspector-name:focus {
+  border-color: var(--bf-accent);
+}
+
+.bf-solid-hole {
+  display: flex;
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-input-radius);
+  overflow: hidden;
+  margin: 0 10px 8px;
+}
+
+.bf-solid-hole button {
+  flex: 1;
+  height: 28px;
+  border: none;
+  border-right: 1px solid var(--bf-border);
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.bf-solid-hole button:last-child {
+  border-right: none;
+}
+
+.bf-solid-hole button.active {
+  background: var(--bf-accent);
+  color: #fff;
+}
+
+.bf-solid-hole button:hover:not(.active) {
+  background: #f4f6f8;
+}
+
+.bf-color-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.bf-color-swatch {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-input-radius);
+  cursor: pointer;
+  padding: 0;
+  overflow: hidden;
+}
+
+.bf-color-swatch input[type="color"] {
+  width: 40px;
+  height: 40px;
+  margin: -7px;
+  border: none;
+  cursor: pointer;
+}
+
+.bf-color-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 4px 0 0;
+}
+
+.bf-color-palette button {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--bf-border);
+  border-radius: 3px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.bf-color-palette button:hover {
+  border-color: var(--bf-accent);
+  transform: scale(1.15);
+}
+
+/* ── Align grid ───────────────────────────────────────────────────── */
+.bf-align-grid {
+  display: grid;
+  grid-template-columns: 20px repeat(3, 1fr);
+  gap: 2px;
+  padding: 0 10px 8px;
+}
+
+.bf-align-grid .bf-align-label {
+  font-size: 11px;
+  color: var(--bf-header);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bf-align-grid .bf-align-btn {
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--bf-border);
+  border-radius: 3px;
+  background: #fff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bf-align-grid .bf-align-btn:hover {
+  background: #f0f6ff;
+  border-color: var(--bf-accent);
+}
+
+.bf-align-grid .bf-align-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ── Outliner ─────────────────────────────────────────────────────── */
+.bf-outliner {
+  overflow-y: auto;
+  flex: 1;
+}
+
+.bf-outliner-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  cursor: pointer;
+  border-bottom: 1px solid #f0f2f5;
+  font-size: 12px;
+}
+
+.bf-outliner-row:hover {
+  background: #f4f6f8;
+}
+
+.bf-outliner-row.selected {
+  background: var(--bf-select-bg);
+}
+
+.bf-outliner-row .bf-caret {
+  width: 14px;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.bf-outliner-row .bf-caret:hover {
+  background: #e0e4e8;
+}
+
+.bf-outliner-row .bf-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.bf-outliner-row .bf-dot.hole {
+  background: repeating-linear-gradient(
+    45deg,
+    #cfd8e3,
+    #cfd8e3 1px,
+    #e8ecf0 1px,
+    #e8ecf0 3px
+  );
+}
+
+.bf-outliner-row .bf-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-outliner-row .bf-name-input {
+  flex: 1;
+  border: 1px solid var(--bf-accent);
+  border-radius: 2px;
+  padding: 0 3px;
+  height: 20px;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.bf-outliner-row .bf-icon-btn {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 2px;
+  flex-shrink: 0;
+  opacity: 0.5;
+}
+
+.bf-outliner-row .bf-icon-btn:hover {
+  background: #e0e4e8;
+  opacity: 1;
+}
+
+.bf-outliner-row .bf-icon-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ── Toast ────────────────────────────────────────────────────────── */
+.bf-toast-container {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.bf-toast {
+  background: #323232;
+  color: #fff;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  pointer-events: auto;
+  animation: bf-toast-in 0.2s ease-out;
+  max-width: 400px;
+}
+
+.bf-toast.bf-toast-out {
+  animation: bf-toast-out 0.2s ease-in forwards;
+}
+
+@keyframes bf-toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes bf-toast-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(8px); }
+}
+
+/* ── Misc ─────────────────────────────────────────────────────────── */
+.bf-flex-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bf-flex-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.bf-mt {
+  margin-top: 8px;
+}
+
+.bf-mb {
+  margin-bottom: 8px;
+}
+
+.bf-px10 {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+/* ── Scrollbar ────────────────────────────────────────────────────── */
+.bf-panel::-webkit-scrollbar,
+.bf-outliner::-webkit-scrollbar {
+  width: 6px;
+}
+
+.bf-panel::-webkit-scrollbar-thumb,
+.bf-outliner::-webkit-scrollbar-thumb {
+  background: #c8cdd3;
+  border-radius: 3px;
+}
+
+.bf-panel::-webkit-scrollbar-thumb:hover,
+.bf-outliner::-webkit-scrollbar-thumb:hover {
+  background: #a0a8b0;
+}

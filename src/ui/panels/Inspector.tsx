@@ -1,0 +1,541 @@
+// BoolForge — Inspector panel (right side, below ShapeLibrary).
+// Shows properties of the selected node(s).
+import { useState, useCallback, useRef, useEffect } from 'react'
+import { useStore } from '../../model/store'
+import { SHAPES } from '../../geometry/shapes'
+import { worldBBox } from '../../geometry/evaluate'
+import type { ShapeNode, GroupNode, ShapeKind, ParamValue } from '../../model/types'
+import './panels.css'
+
+// 16 preset colors
+const PRESET_COLORS = [
+  '#e8562a', '#f2a900', '#18b69e', '#2d6cdf',
+  '#8b5cf6', '#e5484d', '#5ecf6e', '#3a3a3a',
+  '#ff6b6b', '#ffd93d', '#6bcb77', '#4d96ff',
+  '#9b59b6', '#e17055', '#00b894', '#636e72',
+]
+
+// SVG icons for align buttons
+const ALIGN_MIN = `<svg viewBox="0 0 16 16"><rect x="2" y="4" width="3" height="8" fill="currentColor" rx="0.5"/><rect x="11" y="2" width="3" height="12" fill="currentColor" rx="0.5"/></svg>`
+const ALIGN_CX = `<svg viewBox="0 0 16 16"><rect x="2" y="2" width="3" height="12" fill="currentColor" rx="0.5"/><rect x="11" y="4" width="3" height="8" fill="currentColor" rx="0.5"/></svg>`
+const ALIGN_MAX = `<svg viewBox="0 0 16 16"><rect x="2" y="2" width="3" height="12" fill="currentColor" rx="0.5"/><rect x="11" y="4" width="3" height="8" fill="currentColor" rx="0.5"/></svg>`
+
+export default function Inspector() {
+  const doc = useStore((s) => s.doc)
+  const selection = useStore((s) => s.selection)
+  const updateNode = useStore((s) => s.updateNode)
+  const updateNodes = useStore((s) => s.updateNodes)
+  const setHole = useStore((s) => s.setHole)
+  const mirror = useStore((s) => s.mirror)
+  const align = useStore((s) => s.align)
+  const dropToWorkplane = useStore((s) => s.dropToWorkplane)
+  const gridStep = useStore((s) => s.doc.settings.gridStep)
+
+  const [solidMode, setSolidMode] = useState<'solid' | 'hole'>('solid')
+  const [showPalette, setShowPalette] = useState(false)
+
+  // Recompute solid/hole state when selection changes
+  useEffect(() => {
+    if (selection.length === 0) return
+    const allHole = selection.every((id) => doc.nodes[id]?.hole)
+    setSolidMode(allHole ? 'hole' : 'solid')
+  }, [selection, doc])
+
+  if (selection.length === 0) return null
+
+  // Single shape selection
+  if (selection.length === 1) {
+    const id = selection[0]
+    const node = doc.nodes[id]
+    if (!node) return null
+
+    if (node.type === 'group') {
+      return <GroupInspector node={node as GroupNode} gridStep={gridStep} />
+    }
+
+    return <ShapeInspector
+      node={node as ShapeNode}
+      gridStep={gridStep}
+      solidMode={solidMode}
+      onSolidModeChange={setSolidMode}
+      showPalette={showPalette}
+      onShowPaletteChange={setShowPalette}
+    />
+  }
+
+  // Multi-selection
+  return <MultiInspector
+    ids={selection}
+    doc={doc}
+    solidMode={solidMode}
+    onSolidModeChange={setSolidMode}
+    gridStep={gridStep}
+    showPalette={showPalette}
+    onShowPaletteChange={setShowPalette}
+  />
+}
+
+// ── Single Shape Inspector ─────────────────────────────────────────
+
+function ShapeInspector({
+  node, gridStep, solidMode, onSolidModeChange, showPalette, onShowPaletteChange,
+}: {
+  node: ShapeNode
+  gridStep: number
+  solidMode: 'solid' | 'hole'
+  onSolidModeChange: (m: 'solid' | 'hole') => void
+  showPalette: boolean
+  onShowPaletteChange: (v: boolean) => void
+}) {
+  const updateNode = useStore((s) => s.updateNode)
+  const setHole = useStore((s) => s.setHole)
+  const def = SHAPES[node.kind]
+  const params = def ? def.params : []
+
+  const handleParamChange = useCallback((key: string, value: ParamValue) => {
+    const existing = node.params || {}
+    updateNode(node.id, { params: { ...existing, [key]: value } } as any)
+  }, [node, updateNode])
+
+  const handleSizeChange = useCallback((axis: 0 | 1 | 2, value: number) => {
+    const newSize = [...node.size] as [number, number, number]
+    newSize[axis] = value
+    updateNode(node.id, { size: newSize } as any)
+  }, [node, updateNode])
+
+  const handlePosChange = useCallback((axis: 0 | 1 | 2, value: number) => {
+    const newPos = [...node.transform.position] as [number, number, number]
+    newPos[axis] = value
+    updateNode(node.id, { transform: { position: newPos, rotation: node.transform.rotation } })
+  }, [node, updateNode])
+
+  const handleRotChange = useCallback((axis: 0 | 1 | 2, value: number) => {
+    const newRot = [...node.transform.rotation] as [number, number, number]
+    newRot[axis] = value
+    updateNode(node.id, { transform: { position: node.transform.position, rotation: newRot } })
+  }, [node, updateNode])
+
+  const handleNameChange = useCallback((name: string) => {
+    updateNode(node.id, { name })
+  }, [node.id, updateNode])
+
+  const handleToggleHole = useCallback(() => {
+    const newMode = solidMode === 'solid' ? 'hole' : 'solid'
+    onSolidModeChange(newMode)
+    setHole(newMode === 'hole')
+  }, [solidMode, setHole, onSolidModeChange])
+
+  const handleColorChange = useCallback((color: string) => {
+    updateNode(node.id, { color })
+    onShowPaletteChange(false)
+  }, [node.id, updateNode, onShowPaletteChange])
+
+  return (
+    <div className="bf-panel">
+      {/* Header */}
+      <div className="bf-inspector-header">
+        <input
+          className="bf-inspector-name"
+          value={node.name}
+          onChange={(e) => handleNameChange(e.target.value)}
+          onBlur={(e) => handleNameChange(e.target.value.trim() || node.name)}
+        />
+        <button
+          className="bf-btn-icon"
+          onClick={() => updateNode(node.id, { locked: !node.locked })}
+          title={node.locked ? 'Unlock' : 'Lock'}
+        >
+          {node.locked ? LOCK_ON : LOCK_OFF}
+        </button>
+        <button
+          className="bf-btn-icon"
+          onClick={() => updateNode(node.id, { hidden: !node.hidden })}
+          title={node.hidden ? 'Show' : 'Hide'}
+        >
+          {node.hidden ? EYE_OFF : EYE_ON}
+        </button>
+      </div>
+
+      {/* Solid / Hole toggle */}
+      <div className="bf-solid-hole">
+        <button className={solidMode === 'solid' ? 'active' : ''} onClick={() => {
+          if (solidMode !== 'solid') { onSolidModeChange('solid'); setHole(false) }
+        }}>
+          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: node.color, marginRight: 4 }} />
+          Solid
+        </button>
+        <button className={solidMode === 'hole' ? 'active' : ''} onClick={handleToggleHole}>
+          Hole
+        </button>
+      </div>
+
+      {/* Color */}
+      <div className="bf-color-row">
+        <button
+          className="bf-color-swatch"
+          style={{ background: node.color }}
+          onClick={() => onShowPaletteChange(!showPalette)}
+        >
+          <input
+            type="color"
+            value={node.color}
+            onChange={(e) => handleColorChange(e.target.value)}
+          />
+        </button>
+        <span style={{ fontSize: '11px', color: '#888' }}>{node.color}</span>
+        {showPalette && (
+          <div className="bf-color-palette" style={{ position: 'absolute', background: '#fff', border: '1px solid #dde3ea', borderRadius: 6, padding: 6, zIndex: 100, boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
+            {PRESET_COLORS.map((c) => (
+              <button key={c} style={{ background: c }} onClick={() => handleColorChange(c)} />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Size */}
+      <div className="bf-section">
+        <div className="bf-section-header">Size (mm)</div>
+        <NumberField label="W" value={node.size[0]} step={gridStep} onChange={(v) => handleSizeChange(0, v)} />
+        <NumberField label="D" value={node.size[1]} step={gridStep} onChange={(v) => handleSizeChange(1, v)} />
+        <NumberField label="H" value={node.size[2]} step={gridStep} onChange={(v) => handleSizeChange(2, v)} />
+      </div>
+
+      {/* Position */}
+      <div className="bf-section">
+        <div className="bf-section-header">Position (mm)</div>
+        <NumberField label="X" value={node.transform.position[0]} step={gridStep} onChange={(v) => handlePosChange(0, v)} />
+        <NumberField label="Y" value={node.transform.position[1]} step={gridStep} onChange={(v) => handlePosChange(1, v)} />
+        <NumberField label="Z" value={node.transform.position[2]} step={gridStep} onChange={(v) => handlePosChange(2, v)} />
+      </div>
+
+      {/* Rotation */}
+      <div className="bf-section">
+        <div className="bf-section-header">Rotation (deg)</div>
+        <NumberField label="X" value={node.transform.rotation[0]} step={gridStep} onChange={(v) => handleRotChange(0, v)} />
+        <NumberField label="Y" value={node.transform.rotation[1]} step={gridStep} onChange={(v) => handleRotChange(1, v)} />
+        <NumberField label="Z" value={node.transform.rotation[2]} step={gridStep} onChange={(v) => handleRotChange(2, v)} />
+      </div>
+
+      {/* Shape-specific params */}
+      {params.length > 0 && (
+        <div className="bf-section">
+          <div className="bf-section-header">Parameters</div>
+          {params.map((p) => (
+            <ParamField
+              key={p.key}
+              spec={p}
+              value={node.params[p.key] ?? p.default}
+              onChange={(v) => handleParamChange(p.key, v)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Group Inspector ────────────────────────────────────────────────
+
+function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number }) {
+  const updateNode = useStore((s) => s.updateNode)
+  const ungroup = useStore((s) => s.ungroup)
+
+  const handlePosChange = (axis: 0 | 1 | 2, value: number) => {
+    const newPos = [...node.transform.position] as [number, number, number]
+    newPos[axis] = value
+    updateNode(node.id, { transform: { position: newPos, rotation: node.transform.rotation } })
+  }
+
+  const handleRotChange = (axis: 0 | 1 | 2, value: number) => {
+    const newRot = [...node.transform.rotation] as [number, number, number]
+    newRot[axis] = value
+    updateNode(node.id, { transform: { position: node.transform.position, rotation: newRot } })
+  }
+
+  return (
+    <div className="bf-panel">
+      <div className="bf-inspector-header">
+        <input
+          className="bf-inspector-name"
+          value={node.name}
+          onChange={(e) => updateNode(node.id, { name: e.target.value })}
+          onBlur={(e) => updateNode(node.id, { name: e.target.value.trim() || node.name })}
+        />
+        <button className="bf-btn-icon" onClick={() => updateNode(node.id, { locked: !node.locked })} title={node.locked ? 'Unlock' : 'Lock'}>
+          {node.locked ? LOCK_ON : LOCK_OFF}
+        </button>
+        <button className="bf-btn-icon" onClick={() => updateNode(node.id, { hidden: !node.hidden })} title={node.hidden ? 'Show' : 'Hide'}>
+          {node.hidden ? EYE_OFF : EYE_ON}
+        </button>
+      </div>
+
+      <div className="bf-section">
+        <div className="bf-section-header">Position (mm)</div>
+        <NumberField label="X" value={node.transform.position[0]} step={gridStep} onChange={(v) => handlePosChange(0, v)} />
+        <NumberField label="Y" value={node.transform.position[1]} step={gridStep} onChange={(v) => handlePosChange(1, v)} />
+        <NumberField label="Z" value={node.transform.position[2]} step={gridStep} onChange={(v) => handlePosChange(2, v)} />
+      </div>
+
+      <div className="bf-section">
+        <div className="bf-section-header">Rotation (deg)</div>
+        <NumberField label="X" value={node.transform.rotation[0]} step={gridStep} onChange={(v) => handleRotChange(0, v)} />
+        <NumberField label="Y" value={node.transform.rotation[1]} step={gridStep} onChange={(v) => handleRotChange(1, v)} />
+        <NumberField label="Z" value={node.transform.rotation[2]} step={gridStep} onChange={(v) => handleRotChange(2, v)} />
+      </div>
+
+      <div className="bf-section">
+        <button className="bf-btn bf-btn-danger" style={{ width: '100%' }} onClick={ungroup}>
+          Ungroup ({node.children.length} children)
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// ── Multi-selection Inspector ──────────────────────────────────────
+
+function MultiInspector({
+  ids, doc, solidMode, onSolidModeChange, gridStep, showPalette, onShowPaletteChange,
+}: {
+  ids: string[]
+  doc: any
+  solidMode: 'solid' | 'hole'
+  onSolidModeChange: (m: 'solid' | 'hole') => void
+  gridStep: number
+  showPalette: boolean
+  onShowPaletteChange: (v: boolean) => void
+}) {
+  const setHole = useStore((s) => s.setHole)
+  const mirror = useStore((s) => s.mirror)
+  const alignFn = useStore((s) => s.align)
+  const dropToWorkplane = useStore((s) => s.dropToWorkplane)
+  const updateNodes = useStore((s) => s.updateNodes)
+
+  const handleSetHole = () => {
+    const newMode = solidMode === 'solid' ? 'hole' : 'solid'
+    onSolidModeChange(newMode)
+    setHole(newMode === 'hole')
+  }
+
+  const handleColor = (color: string) => {
+    const patches: Record<string, { color: string }> = {}
+    for (const id of ids) patches[id] = { color }
+    updateNodes(patches)
+    onShowPaletteChange(false)
+  }
+
+  const handleAlign = (axis: 0 | 1 | 2, mode: 'min' | 'center' | 'max') => {
+    const bboxes: Record<string, { min: [number, number, number]; max: [number, number, number] }> = {}
+    for (const id of ids) {
+      const bb = worldBBox(doc, id)
+      bboxes[id] = { min: [bb.min[0], bb.min[1], bb.min[2]] as [number, number, number], max: [bb.max[0], bb.max[1], bb.max[2]] as [number, number, number] }
+    }
+    alignFn(axis, mode, bboxes)
+  }
+
+  const handleMirror = (axis: 0 | 1 | 2) => {
+    mirror(axis)
+  }
+
+  const handleDrop = () => {
+    const bboxes: Record<string, { min: [number, number, number]; max: [number, number, number] }> = {}
+    for (const id of ids) {
+      const bb = worldBBox(doc, id)
+      bboxes[id] = { min: [bb.min[0], bb.min[1], bb.min[2]] as [number, number, number], max: [bb.max[0], bb.max[1], bb.max[2]] as [number, number, number] }
+    }
+    dropToWorkplane(bboxes)
+  }
+
+  return (
+    <div className="bf-panel">
+      <div className="bf-section">
+        <div className="bf-section-header">{ids.length} objects selected</div>
+      </div>
+
+      {/* Solid / Hole */}
+      <div className="bf-solid-hole">
+        <button className={solidMode === 'solid' ? 'active' : ''} onClick={() => { onSolidModeChange('solid'); setHole(false) }}>Solid</button>
+        <button className={solidMode === 'hole' ? 'active' : ''} onClick={handleSetHole}>Hole</button>
+      </div>
+
+      {/* Color */}
+      <div className="bf-color-row">
+        <button className="bf-color-swatch" style={{ background: doc.nodes[ids[0]]?.color || '#ccc' }} onClick={() => onShowPaletteChange(!showPalette)}>
+          <input type="color" value={doc.nodes[ids[0]]?.color || '#ccc'} onChange={(e) => handleColor(e.target.value)} />
+        </button>
+        {showPalette && (
+          <div className="bf-color-palette" style={{ position: 'absolute', background: '#fff', border: '1px solid #dde3ea', borderRadius: 6, padding: 6, zIndex: 100, boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
+            {PRESET_COLORS.map((c) => (
+              <button key={c} style={{ background: c }} onClick={() => handleColor(c)} />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Align */}
+      <div className="bf-section">
+        <div className="bf-section-header">Align</div>
+        <div className="bf-align-grid">
+          <div className="bf-align-label">X</div>
+          <button className="bf-align-btn" title="Align to min X" onClick={() => handleAlign(0, 'min')}>{ALIGN_MIN}</button>
+          <button className="bf-align-btn" title="Align to center X" onClick={() => handleAlign(0, 'center')}>{ALIGN_CX}</button>
+          <button className="bf-align-btn" title="Align to max X" onClick={() => handleAlign(0, 'max')}>{ALIGN_MAX}</button>
+
+          <div className="bf-align-label">Y</div>
+          <button className="bf-align-btn" title="Align to min Y" onClick={() => handleAlign(1, 'min')}>{ALIGN_MIN}</button>
+          <button className="bf-align-btn" title="Align to center Y" onClick={() => handleAlign(1, 'center')}>{ALIGN_CX}</button>
+          <button className="bf-align-btn" title="Align to max Y" onClick={() => handleAlign(1, 'max')}>{ALIGN_MAX}</button>
+
+          <div className="bf-align-label">Z</div>
+          <button className="bf-align-btn" title="Align to min Z" onClick={() => handleAlign(2, 'min')}>{ALIGN_MIN}</button>
+          <button className="bf-align-btn" title="Align to center Z" onClick={() => handleAlign(2, 'center')}>{ALIGN_CX}</button>
+          <button className="bf-align-btn" title="Align to max Z" onClick={() => handleAlign(2, 'max')}>{ALIGN_MAX}</button>
+        </div>
+      </div>
+
+      {/* Mirror */}
+      <div className="bf-section">
+        <div className="bf-section-header">Mirror</div>
+        <div className="bf-flex-row" style={{ gap: 4 }}>
+          <button className="bf-btn" onClick={() => handleMirror(0)}>X</button>
+          <button className="bf-btn" onClick={() => handleMirror(1)}>Y</button>
+          <button className="bf-btn" onClick={() => handleMirror(2)}>Z</button>
+        </div>
+      </div>
+
+      {/* Drop */}
+      <div className="bf-section">
+        <button className="bf-btn" style={{ width: '100%' }} onClick={handleDrop}>Drop to Workplane</button>
+      </div>
+    </div>
+  )
+}
+
+// ── Shared SVG icons ───────────────────────────────────────────────
+
+const EYE_ON = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 3C3.5 3 1 8 1 8s2.5 5 7 5 7-5 7-5-2.5-5-7-5zm0 8a3 3 0 110-6 3 3 0 010 6z"/></svg>`
+const EYE_OFF = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5zm7-3a3 3 0 100 6 3 3 0 000-6z"/></svg>`
+const LOCK_ON = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm1 6a1 1 0 102 0 1 1 0 00-2 0zm4 0a1 1 0 102 0 1 1 0 00-2 0z"/></svg>`
+const LOCK_OFF = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm2 6a1 1 0 102 0 1 1 0 00-2 0z"/></svg>`
+
+// ── Field components ───────────────────────────────────────────────
+
+function NumberField({ label, value, step, onChange }: {
+  label: string
+  value: number
+  step: number
+  onChange: (v: number) => void
+}) {
+  const [draft, setDraft] = useState(String(value))
+  const prev = useRef(value)
+
+  useEffect(() => {
+    setDraft(String(value))
+    prev.current = value
+  }, [value])
+
+  const commit = () => {
+    const n = parseFloat(draft)
+    if (!isNaN(n)) {
+      onChange(n)
+      prev.current = n
+    } else {
+      setDraft(String(prev.current))
+    }
+  }
+
+  return (
+    <div className="bf-field">
+      <span className="bf-field-label">{label}</span>
+      <input
+        className="bf-input bf-input-sm"
+        type="number"
+        step={step}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur() } }}
+      />
+      <span className="bf-input-unit">mm</span>
+    </div>
+  )
+}
+
+function ParamField({ spec, value, onChange }: {
+  spec: { key: string; label: string; type: string; default: ParamValue; min?: number; max?: number; step?: number; options?: string[] }
+  value: ParamValue
+  onChange: (v: ParamValue) => void
+}) {
+  const [draft, setDraft] = useState('')
+  const prev = useRef(value)
+
+  useEffect(() => {
+    setDraft(String(value))
+    prev.current = value
+  }, [value])
+
+  const commit = () => {
+    if (spec.type === 'number' || spec.type === 'int') {
+      const n = parseFloat(draft)
+      if (!isNaN(n)) {
+        const final = spec.type === 'int' ? Math.round(n) : n
+        onChange(spec.type === 'int' ? Math.round(n) : n)
+        prev.current = final
+      } else {
+        setDraft(String(prev.current))
+      }
+    } else {
+      onChange(draft)
+      prev.current = draft
+    }
+  }
+
+  if (spec.type === 'boolean') {
+    return (
+      <div className="bf-field">
+        <span className="bf-field-label" title={spec.label}>{spec.label.slice(0, 3)}</span>
+        <input
+          type="checkbox"
+          checked={!!value}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+      </div>
+    )
+  }
+
+  if (spec.type === 'select' && spec.options) {
+    return (
+      <div className="bf-field">
+        <span className="bf-field-label" title={spec.label}>{spec.label.slice(0, 3)}</span>
+        <select
+          className="bf-input"
+          value={String(value)}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={commit}
+        >
+          {spec.options.map((o) => (
+            <option key={o} value={o}>{o}</option>
+          ))}
+        </select>
+      </div>
+    )
+  }
+
+  // number / int / string
+  return (
+    <div className="bf-field">
+      <span className="bf-field-label" title={spec.label}>{spec.label.slice(0, 3)}</span>
+      <input
+        className="bf-input"
+        type={spec.type === 'string' ? 'text' : 'number'}
+        step={spec.step ?? (spec.type === 'int' ? 1 : undefined)}
+        min={spec.min}
+        max={spec.max}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+      />
+    </div>
+  )
+}

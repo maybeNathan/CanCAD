@@ -62,6 +62,7 @@ export interface StoreState {
   renameDoc: (name: string) => void
   beginInteraction: () => void
   endInteraction: () => void
+  applyDoc: (doc: Doc) => void
 }
 
 // Keeps only ids that still exist in `doc`.
@@ -261,6 +262,12 @@ export const useStore = create<StoreState>((set, get) => {
 
     endInteraction: () => {
       set({ interacting: false })
+    },
+
+    applyDoc: (doc) => {
+      const s = get()
+      const past = [...s.past, { doc: s.doc, selection: s.selection }].slice(-HISTORY_CAP)
+      set({ doc, past, future: [], selection: filterSelection(doc, s.selection) })
     },
   }
 })

@@ -2,49 +2,69 @@
 // src/brep/worker.ts (replicad/OpenCascade). Units are mm, Z is up, and all
 // primitives share the BoolForge convention: base at z=0, centered in X/Y.
 
+import type { EdgeRef } from '../model/types'
+
 export type Vec3 = [number, number, number]
 
 // ---------- Recipes ----------
 // A recipe describes a subtree of nodes to build in the B-rep kernel.
-// Only the node kinds needed for the fillet spike are supported.
 
 export interface NodeTransform {
   position: Vec3
   rotation: Vec3 // degrees, XYZ Euler
+  /** Mirror about the bbox center on these axes (world/local frame). */
+  mirror?: Vec3 // [mirrorX, mirrorY, mirrorZ] — true mirrors about the center
 }
 
-export type PrimitiveKind = 'box' | 'cylinder' | 'sphere' | 'cone' | 'torus' | 'extrudedPolygon'
+/** Kinds that map directly to a replicad primitive or operation. */
+export type PrimitiveKind =
+  | 'box'
+  | 'cylinder'
+  | 'sphere'
+  | 'cone'
+  | 'torus'
+  | 'extrude'
+  | 'group'
 
 export interface RecipeNode {
-  kind: PrimitiveKind | 'group'
+  kind: PrimitiveKind
   // [w(X), d(Y), h(Z)] in mm; for circle-based primitives [diameter, diameter, height].
   size: Vec3
   transform?: NodeTransform
   // group only: children to fuse (solids) and cut (holes), in BoolForge group order.
   children?: RecipeNode[]
   holes?: RecipeNode[]
-  // extrudedPolygon only: n sides (default 6).
+  // cylinder/cone: polygon sides (0 = true circle; >0 = polygon prism via extrude).
   sides?: number
+  // cone only: top radius ratio (0 = apex, 1 = cylinder).
+  topRadiusRatio?: number
+  // extrude only: 2D profile rings (first = outer, rest = holes).
+  // Each ring is an array of [x, y] points in the profile plane.
+  // plane: 'XY' = profile in XY, extruded along +Z; 'XZ' = profile in XZ, extruded along +Y.
+  profile?: number[][][]
+  height?: number
+  plane?: 'XY' | 'XZ'
   // Edge fillets/chamfers applied AFTER the node is built (post-boolean for groups).
   fillets?: FilletOp[]
 }
 
-// Spike edge selectors — evaluated against the shape's own bounding box and
-// edge endpoints (see worker.ts).
+export type Recipe = RecipeNode
+
+// ---------- Edge selectors ----------
+
+/** How to select edges for a fillet/chamfer operation. */
 export type EdgeSelector =
   | { kind: 'all' }
   | { kind: 'top' } // both endpoints at z ≈ maxZ
   | { kind: 'bottom' } // both endpoints at z ≈ minZ
   | { kind: 'vertical' } // both endpoints share x,y (edge parallel to Z)
-  | { kind: 'indices'; indices: number[] } // replicad edge indices from an 'edges' op
+  | { kind: 'refs'; refs: EdgeRef[]; normalizeBy?: Vec3 }
 
 export interface FilletOp {
   edges: EdgeSelector
   radius: number // mm
   style: 'round' | 'chamfer'
 }
-
-export type Recipe = RecipeNode
 
 // ---------- Messages ----------
 
@@ -60,7 +80,13 @@ export interface EdgesRequest {
   recipe: Recipe
 }
 
-export type WorkerRequest = BuildRequest | EdgesRequest
+export interface StepRequest {
+  op: 'step'
+  id: string
+  recipes: Recipe[]
+}
+
+export type WorkerRequest = BuildRequest | EdgesRequest | StepRequest
 
 // Tessellated mesh returned for 'build'. Buffers are transferred (detached).
 export interface BrepMesh {
@@ -80,6 +106,7 @@ export interface OkReply {
   ok: true
   mesh?: BrepMesh
   edges?: EdgeInfo[]
+  step?: Uint8Array
   ms: number
 }
 

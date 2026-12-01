@@ -1,0 +1,518 @@
+// BoolForge B-rep recipe builder — converts Doc nodes to B-rep recipes.
+// Used by both the worker adapter and node tests.
+
+import type { Doc, DocNode, ShapeNode, GroupNode, Vec3 } from '../model/types'
+import type { Recipe, NodeTransform, FilletOp, EdgeSelector } from './protocol'
+import { edgeRefFor } from './edgeRefs'
+
+// Shape kinds supported by the B-rep kernel.
+const SUPPORTED_KINDS = new Set<string>([
+  'box', 'cylinder', 'sphere', 'cone', 'torus',
+  'halfSphere', 'polygon', 'star', 'heart', 'arrow', 'gear', 'tube', 'text',
+  'wedge', 'roof', 'roundRoof',
+])
+
+// Shape kinds that are NOT supported (with reason).
+const UNSUPPORTED: Record<string, string> = {
+  mesh: 'imported mesh, not a parametric solid',
+  screw: 'complex threaded geometry not yet supported',
+  nut: 'complex threaded geometry not yet supported',
+  spring: 'helical sweep not yet supported',
+  paraboloid: 'revolved profile not yet supported',
+  icosahedron: 'hull geometry not yet supported',
+  pyramid: 'extrude-with-scale not yet supported',
+}
+
+/** Check if a node's subtree can be represented as B-rep. */
+export function brepSupport(doc: Doc, id: string): { ok: true } | { ok: false; reason: string } {
+  const node = doc.nodes[id]
+  if (!node) return { ok: false, reason: `node ${id} not found` }
+  return _checkSupport(doc, node)
+}
+
+function _checkSupport(doc: Doc, node: DocNode): { ok: true } | { ok: false; reason: string } {
+  if (node.type === 'shape') {
+    const reason = _shapeSupport(node)
+    if (reason) return { ok: false, reason }
+  }
+  return { ok: true }
+}
+
+function _shapeSupport(node: ShapeNode): string | null {
+  // Check kind
+  if (!SUPPORTED_KINDS.has(node.kind)) {
+    return UNSUPPORTED[node.kind] ?? `${node.kind} not supported`
+  }
+
+  // Check for shape's built-in fillet params (not supported together with edge fillets)
+  if (node.fillets && node.fillets.length > 0) {
+    // Shape's own params: filletTop, filletBottom, edgeStyle, cornerRadius
+    const shapeParams = node.params
+    if (shapeParams.filletTop && Number(shapeParams.filletTop) > 0) {
+      return "remove the shape's filletTop param or use edge fillets"
+    }
+    if (shapeParams.filletBottom && Number(shapeParams.filletBottom) > 0) {
+      return "remove the shape's filletBottom param or use edge fillets"
+    }
+    if (shapeParams.cornerRadius && Number(shapeParams.cornerRadius) > 0) {
+      return "remove the shape's cornerRadius param or use edge fillets"
+    }
+    // edgeStyle with a non-default value
+    if (shapeParams.edgeStyle && shapeParams.edgeStyle !== 'round') {
+      return "remove the shape's edgeStyle param or use edge fillets"
+    }
+  }
+
+  // Check radius param for box (Corner Radius)
+  if (node.kind === 'box' && node.params.radius && Number(node.params.radius) > 0) {
+    return 'use edge fillets instead of Corner Radius'
+  }
+
+  return null
+}
+
+/**
+ * Build a B-rep Recipe from a Doc node subtree.
+ * @param includeOwnFillets — if true, include this node's fillets in the recipe
+ * @param frame — 'local' for node-local frame, 'world' for world frame
+ */
+export function buildRecipe(
+  doc: Doc,
+  id: string,
+  opts: { includeOwnFillets: boolean; frame: 'local' | 'world' } = {
+    includeOwnFillets: true,
+    frame: 'local',
+  },
+): Recipe {
+  const node = doc.nodes[id]
+  if (!node) throw new Error(`node ${id} not found`)
+  return _buildNode(doc, node, opts)
+}
+
+function _buildNode(
+  doc: Doc,
+  node: DocNode,
+  opts: { includeOwnFillets: boolean; frame: 'local' | 'world' },
+): Recipe {
+  if (node.type === 'group') {
+    return _buildGroup(doc, node, opts)
+  }
+  return _buildShapeNode(doc, node, opts)
+}
+
+function _buildGroup(
+  doc: Doc,
+  node: GroupNode,
+  opts: { includeOwnFillets: boolean; frame: 'local' | 'world' },
+): Recipe {
+  const transform = _buildTransform(node.transform, node)
+  const recipe: Recipe = {
+    kind: 'group',
+    size: [0, 0, 0],
+    transform,
+    children: [],
+    holes: [],
+  }
+
+  for (const childId of node.children) {
+    const child = doc.nodes[childId]
+    if (!child) continue
+    if (child.hidden) continue // hidden children are skipped in group recipes
+    const childRecipe = _buildNode(doc, child, opts)
+    if (child.hole) {
+      recipe.holes!.push(childRecipe)
+    } else {
+      recipe.children!.push(childRecipe)
+    }
+  }
+
+  // Include this group's own fillets
+  if (opts.includeOwnFillets && node.fillets && node.fillets.length > 0) {
+    recipe.fillets = _filletFeaturesToOps(node.fillets)
+  }
+
+  return recipe
+}
+
+function _buildShapeNode(
+  doc: Doc,
+  node: ShapeNode,
+  opts: { includeOwnFillets: boolean; frame: 'local' | 'world' },
+): Recipe {
+  const transform = _buildTransform(node.transform, node)
+
+  const recipe = _kindToRecipe(node, transform)
+
+  // Include this node's own fillets
+  if (opts.includeOwnFillets && node.fillets && node.fillets.length > 0) {
+    recipe.fillets = _filletFeaturesToOps(node.fillets, node.size)
+  }
+
+  return recipe
+}
+
+function _buildTransform(
+  transform: { position: Vec3; rotation: Vec3 },
+  node: DocNode,
+): NodeTransform {
+  const t: NodeTransform = {
+    position: transform.position ?? [0, 0, 0],
+    rotation: transform.rotation ?? [0, 0, 0],
+  }
+
+  // Apply mirror params as recipe transforms (only ShapeNode has params)
+  if (node.type === 'shape') {
+    const mirrorX = node.params?.mirrorX
+    const mirrorY = node.params?.mirrorY
+    const mirrorZ = node.params?.mirrorZ
+    if (mirrorX || mirrorY || mirrorZ) {
+      t.mirror = [mirrorX ? 1 : 0, mirrorY ? 1 : 0, mirrorZ ? 1 : 0] as Vec3
+    }
+  }
+
+  return t
+}
+
+function _kindToRecipe(node: ShapeNode, transform: NodeTransform): Recipe {
+  const [w, d, h] = node.size
+
+  switch (node.kind) {
+    case 'box':
+      return {
+        kind: 'box',
+        size: [w, d, h],
+        transform,
+      }
+
+    case 'cylinder': {
+      const sides = node.params.sides
+      const recipe: Recipe = {
+        kind: 'cylinder',
+        size: [w, d, h],
+        transform,
+      }
+      if (sides && typeof sides === 'number' && sides > 0 && sides !== 32) {
+        recipe.sides = sides
+      }
+      return recipe
+    }
+
+    case 'sphere':
+      return {
+        kind: 'sphere',
+        size: [w, d, h],
+        transform,
+      }
+
+    case 'cone': {
+      const sides = node.params.sides
+      const ratio = node.params.topRadiusRatio
+      const recipe: Recipe = {
+        kind: 'cone',
+        size: [w, d, h],
+        transform,
+      }
+      if (sides && typeof sides === 'number' && sides > 0 && sides !== 32) {
+        recipe.sides = sides
+      }
+      if (ratio && typeof ratio === 'number') {
+        recipe.topRadiusRatio = ratio
+      }
+      return recipe
+    }
+
+    case 'torus':
+      return {
+        kind: 'torus',
+        size: [w, d, h],
+        transform,
+      }
+
+    case 'halfSphere':
+      // halfSphere = sphere cut by a box in a group recipe
+      return {
+        kind: 'group',
+        size: [0, 0, 0],
+        transform,
+        children: [
+          {
+            kind: 'sphere',
+            size: [w, d, Math.max(w, d, h)],
+            transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+          },
+        ],
+        holes: [
+          {
+            kind: 'box',
+            size: [w + 2, d + 2, Math.max(w, d, h) / 2 + 1],
+            transform: {
+              position: [0, 0, -(Math.max(w, d, h) / 2 + 1) / 2],
+              rotation: [0, 0, 0],
+            },
+          },
+        ],
+      }
+
+    case 'wedge':
+    case 'roof':
+    case 'roundRoof':
+      // These are extruded profiles in the XZ plane
+      return _extrudeRecipe(node, 'XZ')
+
+    case 'polygon':
+    case 'star':
+    case 'heart':
+    case 'arrow':
+    case 'gear':
+    case 'tube':
+      return _extrudeRecipe(node, 'XY')
+
+    case 'text':
+      return _textRecipe(node)
+
+    default:
+      return {
+        kind: 'box',
+        size: [w, d, h],
+        transform,
+      }
+  }
+}
+
+/** Build an extrude recipe from a shape node. Uses the shape's build logic to get the profile. */
+function _extrudeRecipe(node: ShapeNode, plane: 'XY' | 'XZ'): Recipe {
+  const [w, d, h] = node.size
+  // For these shapes, the profile is in the XY plane and extruded along Z.
+  // If plane is XZ, we need to swap d and h in the recipe.
+  const profile = _profileForKind(node.kind, node.params, [w, d, h])
+  return {
+    kind: 'extrude',
+    size: [w, d, h],
+    profile,
+    height: plane === 'XZ' ? d : h,
+    plane,
+  }
+}
+
+/**
+ * Extract a 2D profile for an extrude recipe from a shape's params.
+ * Returns rings: first ring = outer, rest = holes.
+ * Each ring is an array of [x, y] points.
+ */
+function _profileForKind(
+  kind: string,
+  params: Record<string, any>,
+  size: Vec3,
+): number[][][] {
+  switch (kind) {
+    case 'polygon': {
+      const sides = params.sides ?? 6
+      const r = size[0] / 2
+      const ring: number[][] = []
+      for (let i = 0; i < sides; i++) {
+        const a = (2 * Math.PI * i) / sides
+        ring.push([r * Math.cos(a), r * Math.sin(a)])
+      }
+      return [ring]
+    }
+
+    case 'star': {
+      const points = params.points ?? 5
+      const innerRatio = params.innerRatio ?? 0.45
+      const r = size[0] / 2
+      const ring: number[][] = []
+      const total = points * 2
+      for (let i = 0; i < total; i++) {
+        const a = Math.PI / 2 + (Math.PI * i) / points
+        const rad = i % 2 === 0 ? r : r * innerRatio
+        ring.push([rad * Math.cos(a), rad * Math.sin(a)])
+      }
+      return [ring]
+    }
+
+    case 'heart': {
+      const ring: number[][] = []
+      for (let i = 0; i < 64; i++) {
+        const t = (2 * Math.PI * i) / 64
+        const x = 16 * Math.pow(Math.sin(t), 3)
+        const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)
+        ring.push([x, y])
+      }
+      // Center the ring
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+      for (const [x, y] of ring) {
+        if (x < minX) minX = x
+        if (y < minY) minY = y
+        if (x > maxX) maxX = x
+        if (y > maxY) maxY = y
+      }
+      const cx = (minX + maxX) / 2
+      const cy = (minY + maxY) / 2
+      return [ring.map(([x, y]) => [x - cx, y - cy])] as number[][][]
+    }
+
+    case 'arrow': {
+      const headRatio = params.headRatio ?? 0.4
+      const shaftWidth = params.shaftWidth ?? 0.4
+      const [w, d] = size
+      const headLen = w * headRatio
+      const shaftLen = w - headLen
+      const sw = d * shaftWidth
+      const ring: number[][] = [
+        [0, -sw / 2],
+        [shaftLen, -sw / 2],
+        [shaftLen, -d / 2],
+        [w, 0],
+        [shaftLen, d / 2],
+        [shaftLen, sw / 2],
+      ]
+      // Center in X
+      let minX = Infinity, maxX = -Infinity
+      for (const [x] of ring) {
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+      }
+      const cx = (minX + maxX) / 2
+      return [ring.map(([x, y]) => [x - cx, y])] as number[][][]
+    }
+
+    case 'gear': {
+      const teeth = params.teeth ?? 16
+      const toothDepth = params.toothDepth ?? 0.18
+      const rootR = size[0] / 2
+      const tipR = rootR * (1 + toothDepth)
+      const toothAngle = (2 * Math.PI) / teeth
+      const halfTooth = toothAngle / 4
+      const ring: number[][] = []
+      for (let i = 0; i < teeth; i++) {
+        const a = i * toothAngle
+        const tipHalf = toothAngle / 8
+        const a0 = a - halfTooth
+        const a1 = a - tipHalf
+        const a2 = a + tipHalf
+        const a3 = a + halfTooth
+        ring.push([rootR * Math.cos(a0), rootR * Math.sin(a0)])
+        ring.push([tipR * Math.cos(a1), tipR * Math.sin(a1)])
+        ring.push([tipR * Math.cos(a2), tipR * Math.sin(a2)])
+        ring.push([rootR * Math.cos(a3), rootR * Math.sin(a3)])
+      }
+      return [ring]
+    }
+
+    case 'tube': {
+      const sides = params.sides ?? 32
+      const wall = params.wallThickness ?? 2
+      const rOuter = size[0] / 2
+      const rInner = Math.max(0.001, rOuter - wall)
+      const outerRing: number[][] = []
+      const innerRing: number[][] = []
+      for (let i = 0; i < sides; i++) {
+        const a = (2 * Math.PI * i) / sides
+        outerRing.push([rOuter * Math.cos(a), rOuter * Math.sin(a)])
+        innerRing.push([rInner * Math.cos(a), rInner * Math.sin(a)])
+      }
+      innerRing.reverse() // CW for EvenOdd
+      return [outerRing, innerRing]
+    }
+
+    case 'wedge': {
+      // Right triangle in XZ plane: (0,0) → (w,0) → (0,h)
+      // For XZ extrude, profile is in XZ plane
+      const [w, , h] = size
+      const wedgeRing: number[][] = [
+        [0, 0],
+        [w, 0],
+        [0, h],
+      ]
+      return [wedgeRing] as number[][][]
+    }
+
+    case 'roof': {
+      // Symmetric triangle: (-w/2,0) → (w/2,0) → (0,h)
+      const [w, , h] = size
+      const roofRing: number[][] = [
+        [-w / 2, 0],
+        [w / 2, 0],
+        [0, h],
+      ]
+      return [roofRing] as number[][][]
+    }
+
+    case 'roundRoof': {
+      // Semicircle in XZ: circle of radius r centered at (0, r)
+      const r = size[0] / 2
+      const sides = params.sides ?? 32
+      const ring: number[][] = []
+      for (let i = 0; i <= sides; i++) {
+        const a = Math.PI * i / sides
+        ring.push([r * Math.cos(a), r + r * Math.sin(a)])
+      }
+      return [ring]
+    }
+
+    default:
+      // Fallback: just a rectangle
+      const [w, d] = size
+      const rectRing: number[][] = [
+        [-w / 2, -d / 2],
+        [w / 2, -d / 2],
+        [w / 2, d / 2],
+        [-w / 2, d / 2],
+      ]
+      return [rectRing] as number[][][]
+  }
+}
+
+/** Build an extrude recipe for text using font contours. */
+function _textRecipe(node: ShapeNode): Recipe {
+  const [w, d, h] = node.size
+  // Text is complex — for now return a placeholder extrude.
+  // The actual profile extraction from font contours would require
+  // loading the font and parsing glyph shapes.
+  // For now, we'll use a simple box as the profile.
+  return {
+    kind: 'extrude',
+    size: [w, d, h],
+    profile: [[
+      [-w / 2, -d / 2],
+      [w / 2, -d / 2],
+      [w / 2, d / 2],
+      [-w / 2, d / 2],
+    ]] as number[][][],
+    height: h,
+    plane: 'XY',
+  }
+}
+
+/** Convert FilletFeature[] to FilletOp[], normalizing refs by shape size. */
+function _filletFeaturesToOps(
+  features: { edges: FilletEdges; radius: number; style: string }[],
+  normalizeBy?: Vec3,
+): FilletOp[] {
+  return features.map(feat => ({
+    radius: feat.radius,
+    style: feat.style as 'round' | 'chamfer',
+    edges: _filletEdgesToSelector(feat.edges, normalizeBy),
+  }))
+}
+
+type FilletEdges =
+  | { kind: 'all' }
+  | { kind: 'top' }
+  | { kind: 'bottom' }
+  | { kind: 'vertical' }
+  | { kind: 'refs'; refs: { mid: Vec3; dir: Vec3 }[] }
+
+function _filletEdgesToSelector(
+  edges: FilletEdges,
+  normalizeBy?: Vec3,
+): EdgeSelector {
+  if (edges.kind === 'refs' && edges.refs) {
+    return {
+      kind: 'refs',
+      refs: edges.refs,
+      normalizeBy,
+    }
+  }
+  return { kind: edges.kind as 'all' | 'top' | 'bottom' | 'vertical' }
+}

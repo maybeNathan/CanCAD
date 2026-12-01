@@ -13,6 +13,8 @@ import { def as roof } from './roof'
 import { def as polygon } from './polygon'
 import { def as star } from './star'
 import { def as heart } from './heart'
+import { def as text } from './text'
+import { def as mesh } from './mesh'
 
 // Registry of all built-in shapes, keyed by kind.
 export const SHAPES: Partial<Record<ShapeKind, ShapeDef>> = {
@@ -30,6 +32,8 @@ export const SHAPES: Partial<Record<ShapeKind, ShapeDef>> = {
   polygon,
   star,
   heart,
+  text,
+  mesh,
 }
 
 // Display order for the shape library.
@@ -48,4 +52,5 @@ export const SHAPE_LIST: ShapeDef[] = [
   polygon,
   star,
   heart,
+  text,
 ]

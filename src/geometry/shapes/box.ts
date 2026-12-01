@@ -16,15 +16,17 @@ export const def: ShapeDef = {
   ],
   build(wasm: any, size: [number, number, number], params: Record<string, ParamValue>) {
     const { Manifold } = wasm
-    const r = num(params, 'radius', 0)
+    const [w, d, h] = size
+    const r = Math.min(num(params, 'radius', 0), Math.min(w, d, h) / 2)
     const steps = int(params, 'steps', 8, 3)
     let m: any
     if (r > 0) {
-      // Place spheres at every corner, edge-midpoint, and face-center of a
-      // slightly inset box; the convex hull of all of them is a rounded box.
-      const hx = size[0] / 2
-      const hy = size[1] / 2
-      const hz = size[2] / 2
+      // Place spheres (radius r) at every corner, edge-midpoint, and face-center
+      // of a box inset by r; the convex hull of all of them is exactly the
+      // requested size with true radius-r corner/edge arcs.
+      const ix = Math.max(w / 2 - r, 0)
+      const iy = Math.max(d / 2 - r, 0)
+      const iz = Math.max(h / 2 - r, 0)
       const centers: [number, number, number][] = []
       for (const sx of [-1, 0, 1]) {
         for (const sy of [-1, 0, 1]) {
@@ -32,7 +34,7 @@ export const def: ShapeDef = {
             // Only keep points that lie on the box surface (not the interior).
             const onSurface = (sx === 0 ? false : true) || (sy === 0 ? false : true) || (sz === 0 ? false : true)
             if (!onSurface && !(sx === 0 && sy === 0 && sz === 0)) continue
-            centers.push([hx * sx, hy * sy, hz * sz])
+            centers.push([ix * sx, iy * sy, iz * sz])
           }
         }
       }

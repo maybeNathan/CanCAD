@@ -4,6 +4,7 @@ import { useStore, getState } from '../model/store'
 import type { ShapeKind } from '../model/types'
 import { initKernel, getWasm } from '../geometry/kernel'
 import { SHAPES } from '../geometry/shapes'
+import { setBrepApi } from '../geometry/brepRouting'
 import Viewport from '../viewport/Viewport'
 import Toolbar from './panels/Toolbar'
 import Outliner from './panels/Outliner'
@@ -23,6 +24,8 @@ import { newDesignId, setCurrentDesignId } from '../io/designId'
   store: useStore,
   getState,
   getWasm,
+  // Inject a fake / real B-rep implementation (tests / e2e).
+  setBrepApi,
   // Bound lazily by Viewport on mount (scene not available at module load).
   setView: (v: string) => (window as any).__bfViewportSetView?.(v),
   SHAPES,

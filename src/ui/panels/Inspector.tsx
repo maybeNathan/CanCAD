@@ -166,7 +166,7 @@ function ShapeInspector({
   }, [node.id, updateNode, onShowPaletteChange])
 
   return (
-    <div className="bf-panel" style={{ border: 'none', borderRadius: 0, height: '100%' }}>
+    <div className="bf-panel" style={{ border: 'none', borderRadius: 0, height: '100%', overflowY: 'auto', overflowX: 'hidden' }}>
       {/* Header */}
       <div className="bf-inspector-header">
         <input

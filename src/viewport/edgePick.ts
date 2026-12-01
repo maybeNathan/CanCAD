@@ -73,7 +73,7 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
   const makeLineMat = (): LineMaterial =>
     new LineMaterial({
       color: new THREE.Color(BASE_COLOR),
-      linewidth: 2, // pixels
+      linewidth: 3, // pixels
       transparent: true,
       opacity: 0.95,
       depthTest: false,
@@ -270,7 +270,7 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
 
   // Debug hook for e2e: expose state + projected edge midpoints.
   ;(window as any).__bf = (window as any).__bf ?? {}
-  ;(window as any).__bf.debugEdgePick = (): {
+  ;(window as any).__bf.debugEdgePick = (select?: number[]): {
     active: boolean
     nodeId: string
     edgeCount: number
@@ -278,6 +278,11 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     edges: Array<{ index: number; x: number; y: number }>
   } | null => {
     if (!state) return null
+    if (select) {
+      state.selected = new Set(select)
+      applyColors()
+      scene.requestRender()
+    }
     return {
       active: true,
       nodeId: state.nodeId,

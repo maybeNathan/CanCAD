@@ -1,0 +1,5 @@
+node_modules/
+dist/
+rust-csg/target/
+.verify-deploy-serve.log
+*.log

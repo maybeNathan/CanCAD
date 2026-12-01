@@ -325,26 +325,26 @@ describe('exportOBJWithMTL', () => {
 // ── exportDoc integration ────────────────────────────────────────────────────
 
 describe('exportDoc 3mf-color + obj-mtl-zip', () => {
-  it('exports 3mf-color format', () => {
+  it('exports 3mf-color format', async () => {
     const nodes: Record<string, any> = {}
     const a = makeBox('a', [10, 10, 10], '#e8562a')
     nodes[a.id] = a
     const doc = makeDoc(nodes, ['a'])
 
-    const result = exportDoc(doc, '3mf-color')
+    const result = await exportDoc(doc, '3mf-color')
     expect(result.filename).toBe('test-colored.3mf')
     expect(result.mime).toBe('model/3mf')
     const data = result.data as Uint8Array
     expect(data[0]).toBe(0x50) // PK
   })
 
-  it('exports obj-mtl-zip format', () => {
+  it('exports obj-mtl-zip format', async () => {
     const nodes: Record<string, any> = {}
     const a = makeBox('a', [10, 10, 10], '#e8562a')
     nodes[a.id] = a
     const doc = makeDoc(nodes, ['a'])
 
-    const result = exportDoc(doc, 'obj-mtl-zip')
+    const result = await exportDoc(doc, 'obj-mtl-zip')
     expect(result.filename).toBe('test-colored.zip')
     expect(result.mime).toBe('application/zip')
     const data = new Uint8Array(result.data as ArrayBuffer)

@@ -7,6 +7,8 @@ import { createSync } from './sync'
 import { createSelection } from './selection'
 import { createGizmo } from './gizmo'
 import { createKeyboard } from './keyboard'
+import { createHandles } from './handles'
+import { createDropHandlers } from './drop'
 
 const VIEW_BUTTONS: Array<{ name: ViewName; label: string }> = [
   { name: 'home', label: 'Home' },
@@ -29,7 +31,17 @@ export default function Viewport() {
     const selection = createSelection(scene)
     const gizmo = createGizmo(scene)
     const keyboard = createKeyboard(scene)
+    // Handles must be created after selection so its pointerdown listener is
+    // registered first; handles use capture=true and stopPropagation, so they
+    // always win over mesh picking / marquee.
+    const handles = createHandles(scene)
+    const dropHandlers = createDropHandlers(scene)
+    const containerEl = container
+    containerEl.addEventListener('dragover', dropHandlers.onDragOver)
+    containerEl.addEventListener('drop', dropHandlers.onDrop)
     ;(window as any).__bfSetGizmoMode = (mode: 'translate' | 'rotate') => gizmo.setMode(mode)
+    // Expose the scene so App's quick-add buttons can call placeNewShape.
+    ;(window as any).__bf.viewportScene = scene
 
     setSceneApi(scene)
     return () => {
@@ -37,7 +49,11 @@ export default function Viewport() {
       selection.dispose()
       gizmo.dispose()
       keyboard.dispose()
+      handles.dispose()
+      containerEl.removeEventListener('dragover', dropHandlers.onDragOver)
+      containerEl.removeEventListener('drop', dropHandlers.onDrop)
       delete (window as any).__bfSetGizmoMode
+      delete (window as any).__bf.viewportScene
       scene.dispose()
       setSceneApi(null)
     }

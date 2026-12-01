@@ -1,5 +1,7 @@
-// BoolForge — Toolbar component (top bar).
-import { useCallback, useEffect, useState } from 'react'
+// BoolForge — Toolbar component (top bar). Responsive: groups cluster, text
+// labels collapse to icons below 1500 px, and rarely-used actions move into a
+// "More ▾" dropdown below 1350 px so nothing clips down to 1100 px.
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from '../../model/store'
 import { SHAPES } from '../../geometry/shapes'
 import { pickFile, downloadBlob } from '../../io/browser'
@@ -17,14 +19,14 @@ const ICONS = {
   save: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2a1 1 0 011 1v10a1 1 0 01-1 1h1a1 1 0 011-1V9h6v4a1 1 0 01-1 1h1a1 1 0 011-1V3a1 1 0 01-1-1H3zm2 3h6v3H5V5z"/></svg>,
   undo: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 4L1 8l3.5 4V9h4a5 5 0 01-5 5H3v-1.5h0.5a3.5 3.5 0 000-7H4V4z"/></svg>,
   redo: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 4L15 8l-3.5 4V9h-4a5 5 0 015 5h1.5V11.5h-.5a3.5 3.5 0 000-7H12V4z"/></svg>,
-  copy: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 5a1 1 0 011-1h5a1 1 0 011 1v5a1 1 0 01-1 1H6a1 1 0 01-1-1V5zm2 2h2V6H7v1z"/></svg>,
-  paste: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6 2a1 1 0 011 1v1h2V3a1 1 0 112 0v1h2a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h2V3a1 1 0 011-1zm-2 4v8h8V6H4z"/></svg>,
-  duplicate: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 4a1 1 0 011-1h5a1 1 0 011 1v5a1 1 0 01-1 1H5a1 1 0 01-1-1V4zm2 2h2V5H6v1z"/><path d="M8 8a1 1 0 011-1h1a1 1 0 011 1v1a1 1 0 01-1 1H9a1 1 0 01-1-1V8z"/></svg>,
-  delete: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 2a1 1 0 011 1v1h4V3a1 1 0 112 0v1h2v1H4V4h2V3a1 1 0 011-1zm-1 4h8v9a1 1 0 01-1 1H5a1 1 0 01-1-1V6z"/></svg>,
-  group: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>,
-  ungroup: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5"/><rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5"/></svg>,
-  hole: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>,
-  mirror: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><line x1="8" y1="2" x2="8" y2="14" stroke="currentColor" strokeWidth="1"/><path d="M4 4L2 8l2 4" fill="none" stroke="currentColor" strokeWidth="1.2"/><path d="M12 4l2 4-2 4" fill="none" stroke="currentColor" strokeWidth="1.2"/></svg>,
+  copy: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><rect x="6" y="6" width="7" height="8" rx="1.5"/><rect x="3" y="2" width="7" height="8" rx="1.5"/></svg>,
+  paste: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="3" width="8" height="11" rx="1.5"/><rect x="6" y="1.5" width="4" height="3" rx="1"/><line x1="6" y1="8" x2="10" y2="8"/><line x1="6" y1="11" x2="10" y2="11"/></svg>,
+  duplicate: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="5" width="7" height="7" rx="1"/><rect x="7" y="2" width="7" height="7" rx="1"/><line x1="11.5" y1="11.5" x2="14.5" y2="14.5"/><line x1="13" y1="11.5" x2="11.5" y2="13"/></svg>,
+  delete: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4h10"/><path d="M6 4V2.5h4V4"/><path d="M4.5 4l.8 9.5h5.4L11.5 4"/><line x1="6.5" y1="7" x2="6.5" y2="11.5"/><line x1="9.5" y1="7" x2="9.5" y2="11.5"/></svg>,
+  group: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="1.5" strokeDasharray="2.5 2"/><rect x="4" y="4" width="4" height="4" rx="0.8"/><rect x="8.5" y="8.5" width="4" height="4" rx="0.8"/></svg>,
+  ungroup: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="2" width="5.5" height="5.5" rx="1"/><rect x="8.5" y="8.5" width="5.5" height="5.5" rx="1"/></svg>,
+  hole: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5.5" strokeDasharray="2.5 2.5"/></svg>,
+  mirror: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="8" y1="1.5" x2="8" y2="14.5" strokeDasharray="2 2"/><path d="M5.5 4.5L2.5 8l3 3.5"/><path d="M10.5 4.5l3 3.5-3 3.5"/></svg>,
   export: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1l4 4h-3v4h-2V5H4l4-4z"/><path d="M2 11v3a1 1 0 001 1h10a1 1 0 001-1v-3h-2v2H4v-2H2z"/></svg>,
   caretDown: <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>,
 }
@@ -60,7 +62,24 @@ export default function Toolbar() {
   const addToast = useToastStore((s) => s.addToast)
   const [exportOpen, setExportOpen] = useState(false)
   const [openOpen, setOpenOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [examples, setExamples] = useState<ExampleEntry[] | null>(null)
+
+  // Container-query responsive tiers:
+  //   ≤1500 px  → icon-only buttons (labels in title tooltips)
+  //   ≤1350 px  → Copy/Paste/Mirror X/Y/Z collapse into the "More ▾" dropdown
+  const barRef = useRef<HTMLDivElement | null>(null)
+  const [barW, setBarW] = useState(1600)
+  useEffect(() => {
+    const el = barRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setBarW(el.clientWidth))
+    ro.observe(el)
+    setBarW(el.clientWidth)
+    return () => ro.disconnect()
+  }, [])
+  const iconOnly = barW < 1500
+  const moreMode = barW < 1350
 
   // Load the examples index (generated separately). Hide the submenu if it
   // does not exist.
@@ -78,6 +97,21 @@ export default function Toolbar() {
   }, [])
 
   const selLen = selection.length
+
+  // Close dropdowns when clicking anywhere else.
+  useEffect(() => {
+    if (!exportOpen && !openOpen && !moreOpen) return
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (!(t instanceof HTMLElement) || !t.closest('.bf-dropdown-wrap')) {
+        setExportOpen(false)
+        setOpenOpen(false)
+        setMoreOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [exportOpen, openOpen, moreOpen])
 
   // ── File actions ──────────────────────────────────────────────────
 
@@ -106,7 +140,7 @@ export default function Toolbar() {
       const parsed = parseDoc(await r.text())
       loadDoc(parsed)
     } catch (e) {
-      addToast(e instanceof Error ? e.message : 'Failed to load example', 'error')
+      addToast(e instanceof Error ? e.message : 'Failed to open example', 'error')
     }
   }, [loadDoc, addToast])
 
@@ -188,9 +222,68 @@ export default function Toolbar() {
   const canDelete = selLen > 0
   const canDup = selLen > 0
 
+  // ── Button rendering ──────────────────────────────────────────────
+  // At <1500 px every button is icon-only (the label stays in `title`);
+  // the `label` text node is hidden by CSS (`.bf-toolbar .bf-btn span`).
+
+  const btn = (props: {
+    onClick?: () => void
+    disabled?: boolean
+    title: string
+    label?: string
+    danger?: boolean
+    icon: ReactNode
+    ariaLabel?: string
+  }): ReactNode => (
+    <button
+      className={`bf-btn${props.danger ? ' bf-btn-danger' : ''}`}
+      disabled={props.disabled}
+      onClick={props.onClick}
+      title={props.title}
+      aria-label={props.ariaLabel ?? props.title}
+    >
+      {props.icon}
+      {props.label !== undefined && <span>{props.label}</span>}
+    </button>
+  )
+
+  const btnInMenu = (props: {
+    onClick?: () => void
+    disabled?: boolean
+    title: string
+    label?: string
+    danger?: boolean
+    icon: ReactNode
+  }): ReactNode => (
+    <button
+      className={`bf-btn${props.danger ? ' bf-btn-danger' : ''}`}
+      style={{ width: '100%', justifyContent: 'flex-start', padding: '6px 12px', borderRadius: 0, border: 'none', background: 'transparent' }}
+      disabled={props.disabled}
+      onClick={props.onClick}
+      title={props.title}
+      aria-label={props.title}
+    >
+      {props.icon}
+      {props.label !== undefined && <span>{props.label}</span>}
+    </button>
+  )
+
+  const moreItems: ReactNode[] = []
+  if (moreMode) {
+    moreItems.push(
+      btnInMenu({ onClick: handleCopy, disabled: selLen === 0, title: 'Copy (Ctrl+C)', label: 'Copy', icon: ICONS.copy }),
+      btnInMenu({ onClick: handlePaste, disabled: !useStore.getState().clipboard, title: 'Paste (Ctrl+V)', label: 'Paste', icon: ICONS.paste }),
+    )
+  }
+  moreItems.push(
+    btnInMenu({ onClick: handleMirrorX, disabled: !canHole, title: 'Mirror across X', label: 'Mirror X', icon: ICONS.mirror }),
+    btnInMenu({ onClick: handleMirrorY, disabled: !canHole, title: 'Mirror across Y', label: 'Mirror Y', icon: ICONS.mirror }),
+    btnInMenu({ onClick: handleMirrorZ, disabled: !canHole, title: 'Mirror across Z', label: 'Mirror Z', icon: ICONS.mirror }),
+  )
+
   return (
-    <div className="bf-toolbar">
-      {/* Left: brand + name + file */}
+    <div className={`bf-toolbar${iconOnly ? ' bf-icon-only' : ''}${moreMode ? ' bf-more-mode' : ''}`} ref={barRef}>
+      {/* Left: brand + name + file cluster */}
       <span className="bf-brand">BoolForge</span>
       <input
         className="bf-design-name"
@@ -200,21 +293,22 @@ export default function Toolbar() {
       />
       <div className="bf-toolbar-sep" />
       <div className="bf-toolbar-group">
-        <button className="bf-btn" onClick={handleNew} title="New design" aria-label="New design">
-          {ICONS.new} New
-        </button>
+        {btn({ onClick: handleNew, title: 'New design', label: 'New', icon: ICONS.new })}
 
         {/* Open: file picker + Examples submenu (if index.json exists) */}
-        <div className="bf-toolbar-group" style={{ position: 'relative' }}>
-          <button className="bf-btn" onClick={() => setOpenOpen(!openOpen)} title="Open file or example" aria-label="Open">
-            {ICONS.open} Open {ICONS.caretDown}
+        <div className="bf-toolbar-group bf-dropdown-wrap" style={{ position: 'relative' }}>
+          <button
+            className="bf-btn"
+            onClick={() => { setOpenOpen(!openOpen); setExportOpen(false); setMoreOpen(false) }}
+            title="Open file or example"
+            aria-label="Open"
+          >
+            {ICONS.open}
+            <span>Open</span>
+            {ICONS.caretDown}
           </button>
           {openOpen && (
-            <div style={{
-              position: 'absolute', top: '100%', left: 0, background: '#fff',
-              border: '1px solid #dde3ea', borderRadius: 4, minWidth: 160,
-              boxShadow: '0 4px 12px rgba(0,0,0,0.15)', zIndex: 1000, padding: '4px 0',
-            }}>
+            <div className="bf-dropdown" style={{ left: 0, minWidth: 160 }}>
               <button className="bf-btn" style={{ width: '100%', borderRadius: 0, justifyContent: 'flex-start', padding: '6px 12px', border: 'none' }} onClick={handleOpenFile}>
                 Open file…
               </button>
@@ -235,75 +329,67 @@ export default function Toolbar() {
           )}
         </div>
 
-        <button className="bf-btn" onClick={handleSave} title="Save design" aria-label="Save design">
-          {ICONS.save} Save
-        </button>
-        <button className="bf-btn" onClick={handleImport} title="Import STL / OBJ" aria-label="Import">
-          {ICONS.open} Import
-        </button>
+        {btn({ onClick: handleSave, title: 'Save design', label: 'Save', icon: ICONS.save })}
+        {btn({ onClick: handleImport, title: 'Import STL / OBJ', label: 'Import', icon: ICONS.open })}
       </div>
 
       <div className="bf-toolbar-sep" />
 
-      {/* Middle: edit */}
+      {/* Middle: edit cluster */}
       <div className="bf-toolbar-group">
-        <button className="bf-btn" disabled={pastLen === 0} onClick={undo} title="Undo (Ctrl+Z)" aria-label="Undo">
-          {ICONS.undo} Undo
-        </button>
-        <button className="bf-btn" disabled={futureLen === 0} onClick={redo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
-          {ICONS.redo} Redo
-        </button>
-        <button className="bf-btn" disabled={selLen === 0} onClick={handleCopy} title="Copy (Ctrl+C)" aria-label="Copy">
-          {ICONS.copy} Copy
-        </button>
-        <button className="bf-btn" disabled={!useStore.getState().clipboard} onClick={handlePaste} title="Paste (Ctrl+V)" aria-label="Paste">
-          {ICONS.paste} Paste
-        </button>
-        <button className="bf-btn" disabled={!canDup} onClick={handleDuplicate} title="Duplicate (Ctrl+D)" aria-label="Duplicate">
-          {ICONS.duplicate} Duplicate
-        </button>
-        <button className="bf-btn bf-btn-danger" disabled={!canDelete} onClick={handleDelete} title="Delete (Del)" aria-label="Delete">
-          {ICONS.delete} Delete
-        </button>
+        {btn({ disabled: pastLen === 0, onClick: undo, title: 'Undo (Ctrl+Z)', label: 'Undo', icon: ICONS.undo })}
+        {btn({ disabled: futureLen === 0, onClick: redo, title: 'Redo (Ctrl+Shift+Z)', label: 'Redo', icon: ICONS.redo })}
+        {!moreMode && btn({ disabled: selLen === 0, onClick: handleCopy, title: 'Copy (Ctrl+C)', label: 'Copy', icon: ICONS.copy })}
+        {!moreMode && btn({ disabled: !useStore.getState().clipboard, onClick: handlePaste, title: 'Paste (Ctrl+V)', label: 'Paste', icon: ICONS.paste })}
+        {btn({ disabled: !canDup, onClick: handleDuplicate, title: 'Duplicate (Ctrl+D)', label: 'Duplicate', icon: ICONS.duplicate })}
+        {btn({ danger: true, disabled: !canDelete, onClick: handleDelete, title: 'Delete (Del)', label: 'Delete', icon: ICONS.delete })}
       </div>
 
       <div className="bf-toolbar-sep" />
 
-      {/* Group / Hole / Mirror */}
+      {/* Group / Hole / (Mirror when there is room) */}
       <div className="bf-toolbar-group">
-        <button className="bf-btn" disabled={!canGroup} onClick={handleGroup} title="Group (Ctrl+G)" aria-label="Group">
-          {ICONS.group} Group
-        </button>
-        <button className="bf-btn" disabled={!canUngroup} onClick={handleUngroup} title="Ungroup (Ctrl+Shift+G)" aria-label="Ungroup">
-          {ICONS.ungroup} Ungroup
-        </button>
-        <button className="bf-btn" disabled={!canHole} onClick={handleHole} title="Toggle hole (H)" aria-label="Toggle hole">
-          {ICONS.hole} Hole
-        </button>
-        <button className="bf-btn" disabled={!canHole} onClick={handleMirrorX} title="Mirror across X" aria-label="Mirror X">
-          {ICONS.mirror} X
-        </button>
-        <button className="bf-btn" disabled={!canHole} onClick={handleMirrorY} title="Mirror across Y" aria-label="Mirror Y">
-          {ICONS.mirror} Y
-        </button>
-        <button className="bf-btn" disabled={!canHole} onClick={handleMirrorZ} title="Mirror across Z" aria-label="Mirror Z">
-          {ICONS.mirror} Z
-        </button>
+        {btn({ disabled: !canGroup, onClick: handleGroup, title: 'Group (Ctrl+G)', label: 'Group', icon: ICONS.group })}
+        {btn({ disabled: !canUngroup, onClick: handleUngroup, title: 'Ungroup (Ctrl+Shift+G)', label: 'Ungroup', icon: ICONS.ungroup })}
+        {btn({ disabled: !canHole, onClick: handleHole, title: 'Toggle hole (H)', label: 'Hole', icon: ICONS.hole })}
+        {!moreMode && btn({ disabled: !canHole, onClick: handleMirrorX, title: 'Mirror across X', label: 'X', icon: ICONS.mirror })}
+        {!moreMode && btn({ disabled: !canHole, onClick: handleMirrorY, title: 'Mirror across Y', label: 'Y', icon: ICONS.mirror })}
+        {!moreMode && btn({ disabled: !canHole, onClick: handleMirrorZ, title: 'Mirror across Z', label: 'Z', icon: ICONS.mirror })}
+
+        {/* More ▾ (tight widths) */}
+        <div className="bf-toolbar-group bf-dropdown-wrap" style={{ position: 'relative' }}>
+          <button
+            className="bf-btn"
+            style={{ display: moreMode ? undefined : 'none' }}
+            onClick={() => { setMoreOpen(!moreOpen); setOpenOpen(false); setExportOpen(false) }}
+            title="More actions"
+            aria-label="More actions"
+          >
+            More {ICONS.caretDown}
+          </button>
+          {moreOpen && (
+            <div className="bf-dropdown" style={{ right: 0, minWidth: 150 }}>
+              {moreItems}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="bf-toolbar-sep" />
 
       {/* Export dropdown */}
-      <div className="bf-toolbar-group" style={{ position: 'relative' }}>
-        <button className="bf-btn" onClick={() => setExportOpen(!exportOpen)} title="Export mesh" aria-label="Export">
-          {ICONS.export} Export
+      <div className="bf-toolbar-group bf-dropdown-wrap" style={{ position: 'relative' }}>
+        <button
+          className="bf-btn"
+          onClick={() => { setExportOpen(!exportOpen); setOpenOpen(false); setMoreOpen(false) }}
+          title="Export mesh"
+          aria-label="Export"
+        >
+          {ICONS.export}
+          <span>Export</span>
         </button>
         {exportOpen && (
-          <div style={{
-            position: 'absolute', top: '100%', left: 0, background: '#fff',
-            border: '1px solid #dde3ea', borderRadius: 4, minWidth: 120,
-            boxShadow: '0 4px 12px rgba(0,0,0,0.15)', zIndex: 1000, padding: '4px 0',
-          }}>
+          <div className="bf-dropdown" style={{ left: 0, minWidth: 120 }}>
             {(['stl', 'stl-ascii', 'obj', '3mf'] as const).map((fmt) => (
               <button
                 key={fmt}
@@ -320,18 +406,18 @@ export default function Toolbar() {
 
       <div className="bf-toolbar-sep" />
 
-      {/* Snap control */}
+      {/* Snap cluster */}
       <div className="bf-toolbar-group">
-        <label style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: 3, cursor: 'pointer' }}>
+        <label className="bf-snap-label" title="Enable grid snap">
           <input type="checkbox" checked={snapEnabled} onChange={(e) => handleSnapChange(e.target.checked)} />
-          Snap
+          <span>Snap</span>
         </label>
         <select
-          className="bf-input"
-          style={{ height: '22px', width: 60, fontSize: '11px' }}
+          className="bf-input bf-grid-step"
           value={gridStep}
           onChange={(e) => handleGridStepChange(parseFloat(e.target.value))}
           title="Grid snap step"
+          aria-label="Grid snap step"
         >
           {[0.1, 0.25, 0.5, 1, 2, 5, 10].map((s) => (
             <option key={s} value={s}>{s}mm</option>
@@ -342,14 +428,12 @@ export default function Toolbar() {
       {/* Spacer pushes help to the right */}
       <div style={{ flex: 1 }} />
 
-      <button
-        className="bf-btn"
-        onClick={() => (window as any).__bfToggleHelp?.()}
-        title="Keyboard shortcuts (?)"
-        aria-label="Keyboard shortcuts"
-      >
-        ?
-      </button>
+      {btn({
+        onClick: () => (window as any).__bfToggleHelp?.(),
+        title: 'Keyboard shortcuts (?)',
+        label: '?',
+        icon: null,
+      })}
     </div>
   )
 }

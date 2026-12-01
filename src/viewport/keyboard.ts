@@ -142,9 +142,13 @@ export function createKeyboard(scene: ViewportScene): ViewportKeyboard {
       case 'F': {
         const box = sel.length > 0 ? selectionWorldBox(sel) : null
         if (box && !box.isEmpty()) scene.fitToBox(box)
-        else scene.setView('home')
+        else scene.fitToBox(new THREE.Box3().setFromObject(scene.objectsRoot))
         break
       }
+      case 'o':
+      case 'O':
+        scene.toggleProjection()
+        break
       case 'd':
       case 'D': {
         if (sel.length === 0) break

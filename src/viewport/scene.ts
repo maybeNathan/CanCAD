@@ -101,7 +101,7 @@ function buildWorkplaneGroup(settings: DocSettings): THREE.Group {
 export interface ViewportScene {
   renderer: THREE.WebGLRenderer
   scene: THREE.Scene
-  camera: THREE.PerspectiveCamera
+  camera: THREE.Camera // PerspectiveCamera or OrthographicCamera after toggleProjection
   controls: OrbitControls
   canvas: HTMLCanvasElement
   objectsRoot: THREE.Group // user meshes go here (raycast targets)
@@ -113,6 +113,8 @@ export interface ViewportScene {
   fitToBox(box: THREE.Box3): void
   setWorkplane(size: [number, number]): void
   onRenderNeeded(cb: () => void): void
+  isOrtho(): boolean
+  toggleProjection(): void
 }
 
 const TWEEN_MS = 200
@@ -146,6 +148,11 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
   camera.up.set(0, 0, 1)
   camera.position.set(-120, -160, 140)
   camera.lookAt(0, 0, 0)
+
+  // Orthographic twin for the Projection toggle (O key / button under the view cube).
+  const orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.5, 10000)
+  orthoCamera.up.set(0, 0, 1)
+  let usingOrtho = false
 
   const controls = new OrbitControls(camera, canvas)
   controls.target.set(0, 0, 0)
@@ -219,7 +226,7 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
   const startTween = (toPos: THREE.Vector3, toTgt: THREE.Vector3): void => {
     tweenState.active = true
     tweenState.t0 = performance.now()
-    tweenState.fromPos.copy(camera.position)
+    tweenState.fromPos.copy((controls.object as THREE.Camera).position)
     tweenState.toPos.copy(toPos)
     tweenState.fromTgt.copy(controls.target)
     tweenState.toTgt.copy(toTgt)
@@ -228,7 +235,8 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
     if (!tweenState.active) return
     const t = Math.min(1, (performance.now() - tweenState.t0) / TWEEN_MS)
     const e = 1 - Math.pow(1 - t, 3) // easeOutCubic
-    camera.position.lerpVectors(tweenState.fromPos, tweenState.toPos, e)
+    const activeCam = controls.object as THREE.Camera
+    activeCam.position.lerpVectors(tweenState.fromPos, tweenState.toPos, e)
     controls.target.lerpVectors(tweenState.fromTgt, tweenState.toTgt, e)
     if (t >= 1) tweenState.active = false
     requestRender()
@@ -242,18 +250,19 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
     rafId = requestAnimationFrame(frame)
     tickTween()
     controls.update()
+    const activeCam = controls.object as THREE.Camera
     const camMoved =
-      Math.abs(camera.position.x - lastCam.x) > 1e-6 ||
-      Math.abs(camera.position.y - lastCam.y) > 1e-6 ||
-      Math.abs(camera.position.z - lastCam.z) > 1e-6 ||
+      Math.abs(activeCam.position.x - lastCam.x) > 1e-6 ||
+      Math.abs(activeCam.position.y - lastCam.y) > 1e-6 ||
+      Math.abs(activeCam.position.z - lastCam.z) > 1e-6 ||
       Math.abs(controls.target.x - lastTgt.x) > 1e-6 ||
       Math.abs(controls.target.y - lastTgt.y) > 1e-6 ||
       Math.abs(controls.target.z - lastTgt.z) > 1e-6
     if (dirty || camMoved) {
-      renderer.render(scene, camera)
+      renderer.render(scene, activeCam)
       dirty = false
     }
-    lastCam.copy(camera.position)
+    lastCam.copy(activeCam.position)
     lastTgt.copy(controls.target)
   }
   rafId = requestAnimationFrame(frame)
@@ -262,8 +271,12 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
   const resize = (): void => {
     const w = container.clientWidth || 1
     const h = container.clientHeight || 1
-    camera.aspect = w / h
-    camera.updateProjectionMatrix()
+    if (!usingOrtho) {
+      camera.aspect = w / h
+      camera.updateProjectionMatrix()
+    } else {
+      applyOrthoFrustum()
+    }
     renderer.setSize(w, h, false)
     requestRender()
   }
@@ -293,7 +306,7 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
         p = new THREE.Vector3(-d * 0.55, -d * 0.7, d * 0.65)
         break
       case 'top':
-        p = tgt.clone().add(new THREE.Vector3(0, 0.001, d))
+        p = tgt.clone().add(new THREE.Vector3(0, -0.001, d)) // tiny −Y offset: screen-up = +Y (front at bottom)
         break
       case 'front':
         p = tgt.clone().add(new THREE.Vector3(0, -d, d * 0.05))
@@ -308,7 +321,7 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
         p = tgt.clone().add(new THREE.Vector3(-d, 0, d * 0.05))
         break
       case 'bottom':
-        p = tgt.clone().add(new THREE.Vector3(0, 0.001, -d))
+        p = tgt.clone().add(new THREE.Vector3(0, -0.001, -d))
         break
     }
     startTween(p, tgt)
@@ -319,12 +332,28 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
     const center = box.getCenter(new THREE.Vector3())
     const size = box.getSize(new THREE.Vector3())
     const maxDim = Math.max(size.x, size.y, size.z, 1)
-    const fov = camera.fov * (Math.PI / 180)
-    const dist = (maxDim * 0.5) / Math.tan(fov / 2) * 1.8
-    const dir = camera.position.clone().sub(center)
+    // 1.8× margin around the box.
+    const dist = (maxDim * 0.5) / Math.tan((45 * Math.PI / 180) / 2) * 1.8
+    const dir = (controls.object as THREE.Camera).position.clone().sub(center)
     if (dir.lengthSq() < 1e-9) dir.set(-0.55, -0.7, 0.65)
     dir.normalize()
-    startTween(center.clone().add(dir.multiplyScalar(dist)), center)
+    const finalPos = center.clone().add(dir.multiplyScalar(dist))
+    if (usingOrtho) {
+      // Ortho has no meaningful "distance"; zoom the frustum to the box instead.
+      const aspect = container.clientWidth / Math.max(1, container.clientHeight)
+      const halfH = (maxDim * 1.8) / 2
+      const halfW = halfH * aspect
+      orthoCamera.left = -halfW
+      orthoCamera.right = halfW
+      orthoCamera.top = halfH
+      orthoCamera.bottom = -halfH
+      orthoCamera.position.copy(finalPos)
+      orthoCamera.lookAt(center)
+      orthoCamera.updateProjectionMatrix()
+      requestRender()
+      return
+    }
+    startTween(finalPos, center)
   }
 
   // Replace the workplane when doc settings change.
@@ -344,6 +373,42 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
     requestRender()
   }
 
+  // ---------- Projection toggle (Perspective ↔ Orthographic) ----------
+  const applyOrthoFrustum = (): void => {
+    // Set the ortho frustum from the current camera distance / target so the
+    // visible world size matches what the perspective camera was showing.
+    const dist = camera.position.distanceTo(controls.target)
+    const aspect = container.clientWidth / Math.max(1, container.clientHeight)
+    const h = dist * Math.tan((45 * Math.PI) / 360)
+    const w = h * aspect
+    orthoCamera.left = -w
+    orthoCamera.right = w
+    orthoCamera.top = h
+    orthoCamera.bottom = -h
+    orthoCamera.updateProjectionMatrix()
+  }
+
+  const toggleProjection = (): void => {
+    if (usingOrtho) {
+      // Ortho → Perspective: keep position and target; perspective keeps its own frustum.
+      controls.object = camera
+      camera.lookAt(controls.target)
+      camera.updateProjectionMatrix()
+      usingOrtho = false
+    } else {
+      // Perspective → Ortho: preserve target and view direction.
+      applyOrthoFrustum()
+      orthoCamera.position.copy(camera.position)
+      orthoCamera.up.copy(camera.up)
+      orthoCamera.lookAt(controls.target)
+      controls.object = orthoCamera
+      usingOrtho = true
+    }
+    requestRender()
+  }
+
+  const isOrtho = (): boolean => usingOrtho
+
   const dispose = (): void => {
     disposed = true
     cancelAnimationFrame(rafId)
@@ -357,10 +422,12 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
     if (canvas.parentElement === container) container.removeChild(canvas)
   }
 
-  return {
+  // Expose the *active* camera (perspective or ortho) via a getter so that
+  // consumers (debug hooks, e2e, ViewCube sync) always see the live camera.
+  const api: ViewportScene & { camera: THREE.Camera } = {
     renderer,
     scene,
-    camera,
+    camera: camera as THREE.Camera,
     controls,
     canvas,
     objectsRoot,
@@ -370,8 +437,15 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
     setView,
     fitToBox,
     setWorkplane,
+    isOrtho,
+    toggleProjection,
     onRenderNeeded(cb) {
       renderNeededCallbacks.push(cb)
     },
   }
+  Object.defineProperty(api, 'camera', {
+    get: () => (usingOrtho ? orthoCamera : camera),
+    enumerable: true,
+  })
+  return api
 }

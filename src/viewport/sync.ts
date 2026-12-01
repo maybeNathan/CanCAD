@@ -233,7 +233,8 @@ export function createSync(scene: ViewportScene): ViewportSync {
 
       let geometry: THREE.BufferGeometry
       try {
-        geometry = toBufferGeometry(evaluateWorld(doc, id))
+        const world = evaluateWorld(doc, id) // fresh wasm object: we own it
+        try { geometry = toBufferGeometry(world) } finally { world.delete() }
         geometry.computeBoundingSphere() // required for raycasting
       } catch (err) {
         console.error(`evaluate failed for ${id}`, err)

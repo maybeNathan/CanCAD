@@ -154,7 +154,7 @@ function emptyManifold(wasm: any): any {
   return wasm.Manifold.cube([0, 0, 0])
 }
 
-// Geometry in world space (not cached — cheap transform of the cached local).
+// Geometry in world space — returns a NEW manifold the caller must delete() (not cached — cheap transform of the cached local).
 export function evaluateWorld(doc: Doc, id: string): any {
   return evaluateLocal(doc, id).transform(toManifoldMat(nodeWorldMatrix(doc, id)))
 }
@@ -162,13 +162,17 @@ export function evaluateWorld(doc: Doc, id: string): any {
 // World-space bounding box of a node; empty geometry collapses to its position.
 export function worldBBox(doc: Doc, id: string): { min: Vec3; max: Vec3 } {
   const node = doc.nodes[id]
-  const m = evaluateWorld(doc, id)
-  if (!m || m.isEmpty()) {
-    const p = node ? node.transform.position : [0, 0, 0]
-    return { min: [...p] as Vec3, max: [...p] as Vec3 }
+  const m = evaluateWorld(doc, id) // fresh object — must be freed
+  try {
+    if (!m || m.isEmpty()) {
+      const p = node ? node.transform.position : [0, 0, 0]
+      return { min: [...p] as Vec3, max: [...p] as Vec3 }
+    }
+    const bb = m.boundingBox()
+    return { min: [bb.min[0], bb.min[1], bb.min[2]], max: [bb.max[0], bb.max[1], bb.max[2]] }
+  } finally {
+    m?.delete()
   }
-  const bb = m.boundingBox()
-  return { min: [bb.min[0], bb.min[1], bb.min[2]], max: [bb.max[0], bb.max[1], bb.max[2]] }
 }
 
 // Union of world-space geometry for the given ids. Default: all top-level,
@@ -185,9 +189,12 @@ export function exportManifold(doc: Doc, ids?: string[]): any {
     if (!n) continue
     list.push(evaluateWorld(doc, id))
   }
+  // The caller owns the returned manifold and must delete() it.
   if (list.length === 0) return emptyManifold(wasm)
   if (list.length === 1) return list[0]
-  return ManifoldUnion(wasm, list)
+  const u = ManifoldUnion(wasm, list)
+  for (const m of list) m.delete()
+  return u
 }
 
 /** Debug helper: number of cached local evaluations. */

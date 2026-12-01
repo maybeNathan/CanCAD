@@ -7,7 +7,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME || '/
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const logs = [];
 page.on('console', m => logs.push(`[${m.type()}] ${m.text()}`));
-page.on('pageerror', e => logs.push(`[pageerror] ${e.message}`));
+page.on("pageerror", e => logs.push(`[pageerror] ${e.message}\n${(e.stack||"").split("\n").slice(1,4).join("\n")}`));
 await page.goto(url, { waitUntil: 'networkidle' });
 await page.waitForTimeout(800);
 if (process.env.STEPS) { const mod = await import(process.env.STEPS); await mod.default(page); }

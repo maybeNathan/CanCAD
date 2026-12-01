@@ -157,10 +157,11 @@ export default function Toolbar() {
     }
   }, [doc, addToast])
 
-  const handleImport = useCallback(async () => {
+  const importInputRef = useRef<HTMLInputElement>(null)
+  const openImport = useCallback(() => { importInputRef.current?.click() }, [])
+
+  const handleImportFile = useCallback(async (file: File) => {
     try {
-      const file = await pickFile('.stl,.obj,.svg')
-      if (!file) return
       const name = file.name.replace(/\.[^.]+$/, '')
       // SVG is parsed from text (2D paths → extruded mesh).
       if (file.name.toLowerCase().endsWith('.svg')) {
@@ -197,6 +198,13 @@ export default function Toolbar() {
       addToast(e instanceof Error ? e.message : 'Failed to import', 'error')
     }
   }, [doc, applyDoc, select, addToast])
+
+  // A persistent hidden input makes the picker scriptable (page.setInputFiles).
+  const onImportChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (file) void handleImportFile(file)
+    e.target.value = '' // allow re-importing the same file
+  }, [handleImportFile])
 
   const handleExport = useCallback(async (format: 'stl' | 'stl-ascii' | 'obj' | '3mf') => {
     try {
@@ -372,7 +380,15 @@ export default function Toolbar() {
         </div>
 
         {btn({ onClick: handleSave, title: 'Save design', label: 'Save', icon: ICONS.save })}
-        {btn({ onClick: handleImport, title: 'Import STL / OBJ', label: 'Import', icon: ICONS.open })}
+        {btn({ onClick: openImport, title: 'Import STL / OBJ / SVG', label: 'Import', icon: ICONS.open })}
+        {/* Persistent hidden input: scriptable via page.setInputFiles */}
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".stl,.obj,.svg"
+          style={{ display: 'none' }}
+          onChange={onImportChange}
+        />
       </div>
 
       <div className="bf-toolbar-sep" />

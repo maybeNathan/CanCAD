@@ -644,15 +644,25 @@ export function scaleNodes(
         pivot[1] + (s.transform.position[1] - pivot[1]) * factor[1],
         pivot[2] + (s.transform.position[2] - pivot[2]) * factor[2],
       ])
-      // Scale size: exact for 0° Z rotation. For other rotations,
-      // the size scaling is approximate because the shape's extents
-      // are rotated. Use uniform scaling by geometric mean as best effort.
-      const geomMean = Math.cbrt(factor[0] * factor[1] * factor[2])
-      s.size = roundVec([
-        s.size[0] * geomMean,
-        s.size[1] * geomMean,
-        s.size[2] * geomMean,
-      ])
+      // Scale size per-axis when unrotated (exact — keeps the world bbox corner
+      // fixed about the pivot). For rotated shapes the extents are mixed, so fall
+      // back to uniform scaling by geometric mean as best effort.
+      const r = s.transform.rotation
+      const rotated = r[0] !== 0 || r[1] !== 0 || r[2] !== 0
+      if (rotated) {
+        const geomMean = Math.cbrt(factor[0] * factor[1] * factor[2])
+        s.size = roundVec([
+          s.size[0] * geomMean,
+          s.size[1] * geomMean,
+          s.size[2] * geomMean,
+        ])
+      } else {
+        s.size = roundVec([
+          s.size[0] * factor[0],
+          s.size[1] * factor[1],
+          s.size[2] * factor[2],
+        ])
+      }
     } else {
       // GroupNode: recurse into children.
       // Pivot is in world space; convert to group-local.
@@ -676,12 +686,15 @@ export function scaleNodes(
             pivotLocal[1] + (sh.transform.position[1] - pivotLocal[1]) * factor[1],
             pivotLocal[2] + (sh.transform.position[2] - pivotLocal[2]) * factor[2],
           ])
-          const geomMean = Math.cbrt(factor[0] * factor[1] * factor[2])
-          sh.size = roundVec([
-            sh.size[0] * geomMean,
-            sh.size[1] * geomMean,
-            sh.size[2] * geomMean,
-          ])
+          // Per-axis size scaling for unrotated children (exact corner fix);
+          // geometric-mean fallback for rotated children.
+          const rotated = sh.transform.rotation.some((v: number) => v !== 0)
+          if (rotated) {
+            const geomMean = Math.cbrt(factor[0] * factor[1] * factor[2])
+            sh.size = roundVec([sh.size[0] * geomMean, sh.size[1] * geomMean, sh.size[2] * geomMean])
+          } else {
+            sh.size = roundVec([sh.size[0] * factor[0], sh.size[1] * factor[1], sh.size[2] * factor[2]])
+          }
         }
       }
     }
@@ -704,12 +717,13 @@ export function scaleNodes(
           pivotLocal[1] + (sh.transform.position[1] - pivotLocal[1]) * factor[1],
           pivotLocal[2] + (sh.transform.position[2] - pivotLocal[2]) * factor[2],
         ])
-        const geomMean = Math.cbrt(factor[0] * factor[1] * factor[2])
-        sh.size = roundVec([
-          sh.size[0] * geomMean,
-          sh.size[1] * geomMean,
-          sh.size[2] * geomMean,
-        ])
+        const rotated = sh.transform.rotation.some((v: number) => v !== 0)
+        if (rotated) {
+          const geomMean = Math.cbrt(factor[0] * factor[1] * factor[2])
+          sh.size = roundVec([sh.size[0] * geomMean, sh.size[1] * geomMean, sh.size[2] * geomMean])
+        } else {
+          sh.size = roundVec([sh.size[0] * factor[0], sh.size[1] * factor[1], sh.size[2] * factor[2]])
+        }
       }
     }
   }

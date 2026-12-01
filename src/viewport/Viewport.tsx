@@ -8,7 +8,7 @@ import { createSync } from './sync'
 import { createSelection } from './selection'
 import { createGizmo } from './gizmo'
 import { createKeyboard } from './keyboard'
-import { createHandles } from './handles'
+import { createHandles, groupWorldBBox } from './handles'
 import { createDropHandlers } from './drop'
 import { createViewCube, type ViewCubeHandle } from './ViewCube'
 
@@ -87,6 +87,13 @@ export default function Viewport() {
       },
       internals: viewCube.debugInternals(),
     })
+    // Debug hook: combined world bbox of the current selection (for group
+    // resize e2e). Uses the same evaluation path the handles use.
+    ;(window as any).__bf.groupBox = (): { min: [number, number, number]; max: [number, number, number] } | null => {
+      const s = useStore.getState()
+      if (s.selection.length === 0) return null
+      return groupWorldBBox(s.doc, s.selection)
+    }
 
     setSceneApi(scene)
     return () => {
@@ -103,6 +110,7 @@ export default function Viewport() {
       delete (window as any).__bf.setViewport
       delete (window as any).__bf.viewportScene
       delete (window as any).__bf.debugViewCube
+      delete (window as any).__bf.groupBox
       scene.dispose()
       setSceneApi(null)
     }

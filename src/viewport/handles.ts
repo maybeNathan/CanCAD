@@ -140,35 +140,25 @@ export function groupResizeFactor(
  * evaluated (and unioned) to get the combined footprint.
  */
 export function groupWorldBBox(doc: Doc, ids: string[]): GroupBox | null {
-  const wasm = (window as any).__bfGetWasm?.()
   try {
     if (ids.length === 1) {
       const node = doc.nodes[ids[0]]
       if (!node) return null
-      if (node.type === 'group') {
-        const m = evaluateWorld(doc, ids[0])
-        if (!m || m.isEmpty()) return null
-        const bb = m.boundingBox()
-        return { min: [bb.min[0], bb.min[1], bb.min[2]], max: [bb.max[0], bb.max[1], bb.max[2]] }
-      }
-      return worldBBox(doc, ids[0]) as GroupBox
+      const bb = worldBBox(doc, ids[0]) as GroupBox
+      // Empty geometry (e.g. a group of only holes) collapses to a point: no handles.
+      if (node.type === 'group' && bb.min.every((v, i) => v === bb.max[i])) return null
+      return bb
     }
-    const list: any[] = []
+    // Multi-selection: combine per-node world bboxes (no CSG needed).
+    let out: GroupBox | null = null
     for (const id of ids) {
       const node = doc.nodes[id]
       if (!node || node.hidden) continue
-      const m = evaluateWorld(doc, id)
-      if (m && !m.isEmpty()) list.push(m)
+      const bb = worldBBox(doc, id) as GroupBox
+      if (!out) out = { min: [...bb.min] as Vec3, max: [...bb.max] as Vec3 }
+      else for (let i = 0; i < 3; i++) { out.min[i] = Math.min(out.min[i], bb.min[i]); out.max[i] = Math.max(out.max[i], bb.max[i]) }
     }
-    if (list.length === 0) return null
-    let union: any = list[0]
-    if (list.length > 1) {
-      union = wasm.ManifoldUnion(list)
-      for (const m of list) m.delete()
-    }
-    const bb = union.boundingBox()
-    union.delete()
-    return { min: [bb.min[0], bb.min[1], bb.min[2]], max: [bb.max[0], bb.max[1], bb.max[2]] }
+    return out
   } catch (err) {
     console.error('groupWorldBBox failed', err)
     return null
@@ -375,9 +365,9 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
 
   const buildHandles = (): void => {
     clearHandles()
-    const s = getShape()
-    if (!s) return
-    const [w, d, h] = s.size
+    const s = state.mode === 'group' ? null : getShape()
+    if (!s && state.mode !== 'group') return
+    const [w, d, h] = s ? s.size : [0, 0, 0]
 
     const mk = (kind: HandleKind, local: [number, number, number], geo?: THREE.BufferGeometry, color?: number): void => {
       const mesh = new THREE.Mesh(
@@ -391,24 +381,26 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
       state.meshes.push(mesh)
     }
 
-    // Bottom corners.
-    mk('c00', [-w / 2, -d / 2, 0])
-    mk('c10', [w / 2, -d / 2, 0])
-    mk('c11', [w / 2, d / 2, 0])
-    mk('c01', [-w / 2, d / 2, 0])
-    // Bottom edge midpoints.
-    mk('ex0', [0, -d / 2, 0])
-    mk('ex1', [0, d / 2, 0])
-    mk('ey0', [-w / 2, 0, 0])
-    mk('ey1', [w / 2, 0, 0])
-    // Height handle: top center, slightly above the top face.
-    mk('h', [0, 0, h + 0.5])
-    // Lift cone: black cone above the height handle.
-    mk('lift', [0, 0, h + 1.2 + Math.max(0.5, w * 0.15)], CONE_GEO, 0x222222)
-    // Rotation arcs: colored spheres near the bbox.
-    mk('rz', [0, 0, h + 2.6 + Math.max(0.5, w * 0.15)], HANDLE_GEO, ARC_COLORS.rz)
-    mk('rx', [w / 2 + 0.8, 0, h * 0.5], HANDLE_GEO, ARC_COLORS.rx)
-    mk('ry', [0, d / 2 + 0.8, h * 0.5], HANDLE_GEO, ARC_COLORS.ry)
+    if (s) {
+      // Bottom corners.
+      mk('c00', [-w / 2, -d / 2, 0])
+      mk('c10', [w / 2, -d / 2, 0])
+      mk('c11', [w / 2, d / 2, 0])
+      mk('c01', [-w / 2, d / 2, 0])
+      // Bottom edge midpoints.
+      mk('ex0', [0, -d / 2, 0])
+      mk('ex1', [0, d / 2, 0])
+      mk('ey0', [-w / 2, 0, 0])
+      mk('ey1', [w / 2, 0, 0])
+      // Height handle: top center, slightly above the top face.
+      mk('h', [0, 0, h + 0.5])
+      // Lift cone: black cone above the height handle.
+      mk('lift', [0, 0, h + 1.2 + Math.max(0.5, w * 0.15)], CONE_GEO, 0x222222)
+      // Rotation arcs: colored spheres near the bbox.
+      mk('rz', [0, 0, h + 2.6 + Math.max(0.5, w * 0.15)], HANDLE_GEO, ARC_COLORS.rz)
+      mk('rx', [w / 2 + 0.8, 0, h * 0.5], HANDLE_GEO, ARC_COLORS.rx)
+      mk('ry', [0, d / 2 + 0.8, h * 0.5], HANDLE_GEO, ARC_COLORS.ry)
+    }
 
     if (state.mode === 'group' && state.groupBox) {
       // Group / multi-selection: handles live in WORLD space on the combined

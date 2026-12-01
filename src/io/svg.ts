@@ -6,6 +6,7 @@
 // calls SVGLoader.parse and feeds the result through the pure function.
 
 import * as THREE from 'three'
+import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js'
 import type { MeshAsset } from '../model/types'
 
 // ── Pure geometry: shapes → contours ────────────────────────────────────────
@@ -145,17 +146,17 @@ export function contoursToMeshAsset(
  * Works in the browser where DOMParser is available.
  */
 export function parseSVGToContours(svgText: string): Polygons {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  // @ts-expect-error require not in node types
-  const { SVGLoader } = require('three/examples/jsm/loaders/SVGLoader.js')
+  // SVGLoader is imported statically (works in both the browser ESM bundle and
+  // node/vitest, where `three` is resolvable).
   const loader = new SVGLoader()
   const data = loader.parse(svgText)
 
+  // `parse()` returns raw paths; convert each to THREE.Shape objects via
+  // createShapes (the async load() does this internally, parse() does not).
   const shapes: THREE.Shape[] = []
   for (const path of data.paths) {
-    if (path.shapes) {
-      shapes.push(...path.shapes)
-    }
+    if (path.subPaths.length === 0) continue
+    shapes.push(...SVGLoader.createShapes(path))
   }
   return svgShapesToContours(shapes)
 }

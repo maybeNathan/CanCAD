@@ -2,6 +2,8 @@ import { describe, it, expect, beforeAll } from 'vitest'
 import Module from 'manifold-3d'
 import { initKernel, toBufferGeometry } from '../src/geometry/kernel'
 import { SHAPE_LIST } from '../src/geometry/shapes'
+import { def as gearDef } from '../src/geometry/shapes/gear'
+import { def as icosahedronDef } from '../src/geometry/shapes/icosahedron'
 
 let wasm: any
 
@@ -67,5 +69,37 @@ describe('toBufferGeometry', () => {
     expect(pos).toBeDefined()
     expect(pos.count % 3).toBe(0)
     expect(pos.count).toBeGreaterThan(0)
+  })
+})
+
+describe('memory smoke test', () => {
+  it('builds every shape 200 times without throwing', () => {
+    const iterations = 200
+    for (const def of SHAPE_LIST) {
+      for (let i = 0; i < iterations; i++) {
+        const m = def.build(wasm, def.defaultSize, {})
+        expect(m.isEmpty()).toBe(false)
+        m.delete()
+      }
+    }
+  })
+})
+
+describe('gear bore', () => {
+  it('gear with bore has less volume than without', () => {
+    const gearNoBore = gearDef.build(wasm, [30, 30, 6], { teeth: 16, toothDepth: 0.18, bore: 0 })
+    const gearWithBore = gearDef.build(wasm, [30, 30, 6], { teeth: 16, toothDepth: 0.18, bore: 0.3 })
+    expect(gearWithBore.volume()).toBeLessThan(gearNoBore.volume())
+    gearNoBore.delete()
+    gearWithBore.delete()
+  })
+})
+
+describe('icosahedron bbox', () => {
+  it('bbox is exact for default size', () => {
+    const size: [number, number, number] = [20, 20, 20]
+    const m = icosahedronDef.build(wasm, size, {})
+    checkBbox(m, size)
+    m.delete()
   })
 })

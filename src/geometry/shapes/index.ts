@@ -13,6 +13,10 @@ import { def as roof } from './roof'
 import { def as polygon } from './polygon'
 import { def as star } from './star'
 import { def as heart } from './heart'
+import { def as roundRoof } from './roundRoof'
+import { def as icosahedron } from './icosahedron'
+import { def as gear } from './gear'
+import { def as arrow } from './arrow'
 import { def as text } from './text'
 import { def as mesh } from './mesh'
 
@@ -32,6 +36,10 @@ export const SHAPES: Partial<Record<ShapeKind, ShapeDef>> = {
   polygon,
   star,
   heart,
+  roundRoof,
+  icosahedron,
+  gear,
+  arrow,
   text,
   mesh,
 }
@@ -52,5 +60,9 @@ export const SHAPE_LIST: ShapeDef[] = [
   polygon,
   star,
   heart,
+  roundRoof,
+  icosahedron,
+  gear,
+  arrow,
   text,
 ]

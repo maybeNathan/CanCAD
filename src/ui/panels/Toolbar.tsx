@@ -208,7 +208,7 @@ export default function Toolbar() {
     e.target.value = '' // allow re-importing the same file
   }, [handleImportFile])
 
-  const handleExport = useCallback(async (format: 'stl' | 'stl-ascii' | 'obj' | '3mf') => {
+  const handleExport = useCallback(async (format: 'stl' | 'stl-ascii' | 'obj' | '3mf' | '3mf-color' | 'obj-mtl-zip') => {
     try {
       const ids = selection.length > 0 ? selection : undefined
       const result = exportDoc(doc, format, ids)
@@ -449,7 +449,7 @@ export default function Toolbar() {
           <span>Export</span>
         </button>
         {exportOpen && (
-          <div className="bf-dropdown" style={{ left: 0, minWidth: 150 }}>
+          <div className="bf-dropdown" style={{ left: 0, minWidth: 200 }}>
             {(['stl', 'stl-ascii', 'obj', '3mf'] as const).map((fmt) => (
               <button
                 key={fmt}
@@ -460,6 +460,20 @@ export default function Toolbar() {
                 {fmt.toUpperCase()}
               </button>
             ))}
+            <button
+              className="bf-btn"
+              style={{ width: '100%', borderRadius: 0, justifyContent: 'flex-start', padding: '6px 12px', border: 'none', background: 'transparent', borderBottom: '1px solid #f0f2f5' }}
+              onClick={() => handleExport('3mf-color')}
+            >
+              3MF (COLORS, PER PART)
+            </button>
+            <button
+              className="bf-btn"
+              style={{ width: '100%', borderRadius: 0, justifyContent: 'flex-start', padding: '6px 12px', border: 'none', background: 'transparent', borderBottom: '1px solid #f0f2f5' }}
+              onClick={() => handleExport('obj-mtl-zip')}
+            >
+              OBJ + MTL (ZIP)
+            </button>
             <button
               className="bf-btn"
               style={{ width: '100%', borderRadius: 0, justifyContent: 'flex-start', padding: '6px 12px', border: 'none', background: 'transparent' }}

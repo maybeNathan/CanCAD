@@ -2,7 +2,9 @@
 // OBJ is a simple text format: "v" for vertices, "f" for faces.
 // Supports f a/b/c, f a//c, f a, and polygon fan triangulation.
 
-import type { Vec3 } from '../model/types'
+import type { Vec3, Doc } from '../model/types'
+import { evaluateWorld } from '../geometry/evaluate'
+import { meshFromManifold } from './stl'
 
 // ── OBJ export ──────────────────────────────────────────────────────────────
 
@@ -122,4 +124,103 @@ function parseVertexRef(ref: string, vertexCount: number): number {
   }
 
   return idx
+}
+
+// ── OBJ export with MTL (colored multi-part) ──────────────────────────────────
+
+/**
+ * Export multiple top-level nodes as OBJ + MTL with per-part materials.
+ * Returns { obj, mtl } where obj contains all geometry and mtl defines materials.
+ * One `o` / `usemtl` group per top-level visible node.
+ */
+export function exportOBJWithMTL(doc: Doc, ids?: string[]): { obj: string; mtl: string } {
+  const parts = collectVisibleParts(doc, ids)
+  if (parts.length === 0) {
+    throw new Error('No visible parts to export')
+  }
+
+  // Deduplicate colors → materials.
+  const colorMap = new Map<string, number>()
+  const materials: { name: string; color: string }[] = []
+  for (const part of parts) {
+    if (!colorMap.has(part.color)) {
+      colorMap.set(part.color, materials.length)
+      materials.push({ name: sanitizeMTLName(part.color), color: part.color })
+    }
+  }
+
+  // Build MTL file.
+  const mtlLines: string[] = []
+  for (const mat of materials) {
+    const rgb = hexToRGB(mat.color)
+    mtlLines.push(`newmtl ${mat.name}`)
+    mtlLines.push(`Kd ${rgb.r} ${rgb.g} ${rgb.b}`)
+  }
+
+  // Build OBJ file.
+  const objLines: string[] = [`# ${doc.name || 'boolforge'}`]
+  let vertexOffset = 0
+
+  for (const part of parts) {
+    const matIdx = colorMap.get(part.color)!
+    const matName = materials[matIdx].name
+
+    objLines.push(`o ${sanitizeOBJName(part.name)}`)
+    objLines.push(`usemtl ${matName}`)
+
+    const manifold = evaluateWorld(doc, part.id)
+    const mesh = meshFromManifold(manifold)
+    manifold.delete()
+
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      objLines.push(
+        `v ${mesh.positions[i]} ${mesh.positions[i + 1]} ${mesh.positions[i + 2]}`,
+      )
+    }
+
+    const triCount = mesh.indices.length / 3
+    for (let t = 0; t < triCount; t++) {
+      const i0 = mesh.indices[t * 3] + 1 + vertexOffset
+      const i1 = mesh.indices[t * 3 + 1] + 1 + vertexOffset
+      const i2 = mesh.indices[t * 3 + 2] + 1 + vertexOffset
+      objLines.push(`f ${i0} ${i1} ${i2}`)
+    }
+
+    vertexOffset += mesh.positions.length / 3
+  }
+
+  return {
+    obj: objLines.join('\n'),
+    mtl: mtlLines.join('\n'),
+  }
+}
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+function sanitizeMTLName(s: string): string {
+  return s.replace(/[^a-zA-Z0-9_]/g, '_')
+}
+
+function sanitizeOBJName(s: string): string {
+  return s.replace(/[^a-zA-Z0-9_]/g, '_')
+}
+
+function hexToRGB(hex: string): { r: number; g: number; b: number } {
+  const n = parseInt(hex.replace('#', ''), 16)
+  return {
+    r: ((n >> 16) & 0xff) / 255,
+    g: ((n >> 8) & 0xff) / 255,
+    b: (n & 0xff) / 255,
+  }
+}
+
+function collectVisibleParts(doc: Doc, ids?: string[]): Array<{ id: string; name: string; color: string }> {
+  const target = ids ?? doc.rootOrder
+  const parts: Array<{ id: string; name: string; color: string }> = []
+  for (const id of target) {
+    const n = doc.nodes[id]
+    if (!n || n.hidden || n.hole) continue
+    parts.push({ id, name: n.name, color: n.color })
+  }
+  return parts
 }

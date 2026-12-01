@@ -3,6 +3,7 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { useStore } from '../../model/store'
 import { SHAPES } from '../../geometry/shapes'
+import { FILLET_PARAMS } from '../../geometry/fillet'
 import { worldBBox } from '../../geometry/evaluate'
 import { rotateAboutCenter } from '../../viewport/pivot'
 import type { ShapeNode, GroupNode, Doc, ShapeKind, ParamValue, DocNode } from '../../model/types'
@@ -113,6 +114,12 @@ function ShapeInspector({
   const setHole = useStore((s) => s.setHole)
   const def = SHAPES[node.kind]
   const params = def ? def.params : []
+
+  // Edge params: filletTop, filletBottom, edgeStyle (from FILLET_PARAMS)
+  // plus cornerRadius (box-specific).
+  const EDGE_KEYS = new Set(['filletTop', 'filletBottom', 'edgeStyle', 'cornerRadius'])
+  const edgeParams = params.filter((p) => EDGE_KEYS.has(p.key))
+  const regularParams = params.filter((p) => !EDGE_KEYS.has(p.key))
 
   const handleParamChange = useCallback((key: string, value: ParamValue) => {
     const existing = node.params || {}
@@ -241,11 +248,26 @@ function ShapeInspector({
         <NumberField label="Z" value={node.transform.rotation[2]} step={gridStep} unit="°" onChange={(v) => handleRotChange(2, v)} />
       </div>
 
-      {/* Shape-specific params */}
-      {params.length > 0 && (
+      {/* Edge params (fillets, corner radius) */}
+      {edgeParams.length > 0 && (
+        <div className="bf-section">
+          <div className="bf-section-header">Edges</div>
+          {edgeParams.map((p) => (
+            <ParamField
+              key={p.key}
+              spec={p}
+              value={node.params[p.key] ?? p.default}
+              onChange={(v) => handleParamChange(p.key, v)}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Other shape-specific params */}
+      {regularParams.length > 0 && (
         <div className="bf-section">
           <div className="bf-section-header">Parameters</div>
-          {params.map((p) => (
+          {regularParams.map((p) => (
             <ParamField
               key={p.key}
               spec={p}
@@ -673,6 +695,7 @@ function ParamField({ spec, value, onChange }: {
         step={spec.step ?? (spec.type === 'int' ? 1 : undefined)}
         min={spec.min}
         max={spec.max}
+        title={spec.label}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}

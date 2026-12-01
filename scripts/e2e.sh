@@ -46,8 +46,9 @@ for scenario in "$ROOT"/e2e/acceptance/*.mjs; do
   name="$(basename "$scenario" .mjs)"
   outpng="$ROOT/shots/acceptance-${name}.png"
 
-  STEPS="$scenario" node "$SCRIPT_DIR/shot.mjs" "$outpng" "http://127.0.0.1:$PORT/" 2>"$ROOT/.e2e-logs-${name}.txt"
-  exit_code=$?
+  exit_code=0
+  STEPS="$scenario" node "$SCRIPT_DIR/shot.mjs" "$outpng" "http://127.0.0.1:$PORT/" >"$ROOT/.e2e-logs-${name}.txt" 2>&1 || exit_code=$?
+  cat "$ROOT/.e2e-logs-${name}.txt"
 
   # Check for page errors in shot.mjs output
   page_errors=$(grep -c '\[pageerror\]' "$ROOT/.e2e-logs-${name}.txt" 2>/dev/null || true)

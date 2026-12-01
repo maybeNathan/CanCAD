@@ -33,3 +33,34 @@ describe('visual regressions', () => {
     ;[probe, hit, m].forEach((o: any) => o.delete())
   })
 })
+
+import * as THREE from 'three'
+import { svgShapesToContours, contoursToMeshAsset } from '../src/io/svg'
+
+describe('SVG import geometry (was producing an empty mesh)', () => {
+  const sq = (x0: number, y0: number, s: number) => {
+    const p = new THREE.Shape()
+    p.moveTo(x0, y0); p.lineTo(x0 + s, y0); p.lineTo(x0 + s, y0 + s); p.lineTo(x0, y0 + s); p.closePath()
+    return p
+  }
+  const volumeOf = (asset: { positions: number[]; indices: number[] }) => {
+    const mesh = new wasm.Mesh({ numProp: 3, vertProperties: new Float32Array(asset.positions), triVerts: new Uint32Array(asset.indices) })
+    mesh.merge()
+    const m = new wasm.Manifold(mesh)
+    const v = m.volume(); m.delete()
+    return v
+  }
+  it('square with a square hole extrudes to (outer² − inner²)·h, scaled to 50 mm width', () => {
+    const outer = sq(0, 0, 40)
+    const hole = new THREE.Path(); hole.moveTo(10, 10); hole.lineTo(10, 30); hole.lineTo(30, 30); hole.lineTo(30, 10); hole.closePath()
+    outer.holes.push(hole)
+    const asset = contoursToMeshAsset(wasm, svgShapesToContours([outer]), 5, 50)
+    const k = 50 / 40
+    expect(volumeOf(asset)).toBeCloseTo((40 * 40 - 20 * 20) * k * k * 5, 3)
+  })
+  it('two separate filled shapes are both kept', () => {
+    const asset = contoursToMeshAsset(wasm, svgShapesToContours([sq(0, 0, 10), sq(20, 0, 10)]), 2, 30)
+    const k = 30 / 30
+    expect(volumeOf(asset)).toBeCloseTo(2 * 100 * k * k * 2, 3)
+  })
+})

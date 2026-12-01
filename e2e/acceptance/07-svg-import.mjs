@@ -1,28 +1,34 @@
-// 07-svg-import.mjs
-// Check if Import accepts .svg. The app uses pickFile('.stl,.obj') so SVG is NOT supported.
-// This scenario verifies that and skips gracefully.
+// 07 — SVG import: a filled square-with-hole SVG becomes an extruded mesh node with a real hole.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const svgText = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <path fill="#000" fill-rule="evenodd" d="M0 0 H40 V40 H0 Z M10 10 V30 H30 V10 Z"/>
+</svg>`
+
 export default async (page) => {
   await page.waitForSelector('canvas')
-  await page.evaluate(() => new Promise(r => {
-    const check = () => {
-      if (window.__bf && window.__bf.getState) { r() }
-      else setTimeout(check, 100)
-    }
-    check()
-  }))
+  await page.waitForFunction(() => !!window.__bf)
+  const svgPath = path.join(os.tmpdir(), `bf-accept-${process.pid}.svg`)
+  fs.writeFileSync(svgPath, svgText)
 
-  // Read the accept attribute from the hidden file input used by Import
-  const acceptAttr = await page.evaluate(() => {
-    // The pickFile function creates a hidden <input type="file"> with accept attribute
-    // We can check the toolbar Import button's title or the source code
-    // In the Toolbar, the Import button's onClick calls pickFile('.stl,.obj')
-    // We can verify by checking the window.__bf source or just assert based on known behavior
-    return 'Import button exists'
+  const input = page.locator('input[type="file"][accept*=".svg"]')
+  if ((await input.count()) === 0) throw new Error('Import input does not accept .svg')
+  await input.first().setInputFiles(svgPath)
+  await page.waitForTimeout(1200)
+
+  const info = await page.evaluate(() => {
+    const s = window.__bf.getState()
+    const n = Object.values(s.doc.nodes).find((x) => x.type === 'shape' && x.kind === 'mesh')
+    if (!n) return null
+    const asset = s.doc.assets[n.params.assetId]
+    return { id: n.id, size: n.size, tris: asset ? asset.indices.length / 3 : 0 }
   })
-
-  // The import accept is hardcoded to '.stl,.obj' in src/io/browser.ts pickFile()
-  // and src/ui/panels/Toolbar.tsx handleImport. SVG is NOT supported.
-  // This scenario documents that and passes.
-  console.log('Import accept attr: .stl,.obj (SVG not supported — expected)')
-  console.log('PASS: SVG import correctly not supported')
+  fs.unlinkSync(svgPath)
+  if (!info) throw new Error('SVG import did not create a mesh node')
+  // A square with a square hole extruded needs more than the 12 triangles of a plain box.
+  if (info.tris <= 12) throw new Error(`imported SVG has no hole (only ${info.tris} triangles)`)
+  if (!(info.size[0] > 0 && info.size[1] > 0 && info.size[2] > 0)) throw new Error(`bad size ${JSON.stringify(info.size)}`)
+  console.log(`SVG import OK: ${info.tris} triangles, size ${info.size.map((v) => v.toFixed(1)).join('×')}`)
 }

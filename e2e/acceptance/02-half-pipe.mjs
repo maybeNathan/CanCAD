@@ -86,55 +86,32 @@ export default async (page) => {
   state = await getState()
   const post1Id = state.doc.rootOrder[2]
   await setSize(3, 3, 16)
-  await setPos(0, 60, 44)
+  await setPos(-50, -50, 44)
   await page.waitForTimeout(300)
 
-  // Duplicate 4 more times (Ctrl+D four times) — all land at same position
-  for (let i = 0; i < 4; i++) {
-    await page.locator('.bf-outliner-row').last().click()
-    await page.waitForTimeout(100)
+  // Tinkercad "duplicate and repeat": Ctrl+D, move the copy +25 in Y (Inspector), then Ctrl+D x3.
+  const blur = () => page.evaluate(() => document.activeElement && document.activeElement.blur())
+  await blur()
+  await page.keyboard.press('Control+d')
+  await page.waitForTimeout(300)
+  await setPos(-50, -25, 44)
+  await blur()
+  await page.waitForTimeout(300)
+  for (let i = 0; i < 3; i++) {
     await page.keyboard.press('Control+d')
     await page.waitForTimeout(300)
   }
 
-  // Position each post directly via store to avoid lastDuplicate interference
-  // Get all post node IDs (Cylinder shapes with size[2] === 16)
   state = await getState()
-  const postIds = state.doc.rootOrder
-    .filter(id => {
-      const n = state.doc.nodes[id]
-      return n && n.type === 'shape' && n.kind === 'cylinder' && n.size[2] === 16
-    })
-
-  // Sort by current Y position; first is at Y=60, rest need adjustment
-  postIds.sort((a, b) => {
-    const ya = state.doc.nodes[a].transform.position[1]
-    const yb = state.doc.nodes[b].transform.position[1]
-    return ya - yb
+  const postYs = state.doc.rootOrder
+    .map(id => state.doc.nodes[id])
+    .filter(n => n && n.type === 'shape' && n.kind === 'cylinder' && n.size[2] === 16)
+    .map(n => n.transform.position[1])
+    .sort((a, b) => a - b)
+  if (postYs.length !== 5) throw new Error(`expected 5 posts, got ${postYs.length}: ${JSON.stringify(postYs)}`)
+  postYs.forEach((y, i) => {
+    if (Math.abs(y - (-50 + 25 * i)) > 0.01) throw new Error(`duplicate-and-repeat spacing wrong: ${JSON.stringify(postYs)}`)
   })
-
-  // Set Y positions: 60, 85, 110, 135, 160
-  const targetYs = [60, 85, 110, 135, 160]
-  for (let i = 0; i < postIds.length; i++) {
-    await page.evaluate(({ id, y }) => {
-      window.__bf.store.setState(s => {
-        const node = s.doc.nodes[id]
-        if (!node) return s
-        const pos = [...node.transform.position]
-        pos[1] = y
-        return {
-          doc: {
-            ...s.doc,
-            nodes: {
-              ...s.doc.nodes,
-              [id]: { ...node, transform: { ...node.transform, position: pos } }
-            }
-          }
-        }
-      })
-    }, { id: postIds[i], y: targetYs[i] })
-    await page.waitForTimeout(100)
-  }
 
   // ── Step 5: Select all, Group ──
   await page.keyboard.press('Control+a')

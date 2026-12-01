@@ -101,7 +101,8 @@ export function contoursToMeshAsset(
   )
 
   // Create CrossSection with EvenOdd fill rule.
-  const cs = new wasm.CrossSection(csPolygons, 'EvenOdd')
+  // CrossSection takes a flat list of rings (outer + holes); EvenOdd sorts out which are holes.
+  const cs = new wasm.CrossSection(csPolygons.flat(1), 'EvenOdd')
   const extruded = cs.extrude(heightMm)
   cs.delete()
 

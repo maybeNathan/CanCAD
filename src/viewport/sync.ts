@@ -1,0 +1,257 @@
+// BoolForge viewport — keeps THREE meshes in sync with the zustand store.
+// One Mesh per visible TOP-LEVEL node (rootOrder, !hidden). Geometry comes from
+// evaluateWorld(doc, id) → toBufferGeometry, cached by a content hash of the
+// node subtree so only changed nodes rebuild.
+import * as THREE from 'three'
+import { useStore } from '../model/store'
+import { evaluateWorld, worldBBox } from '../geometry/evaluate'
+import { toBufferGeometry } from '../geometry/kernel'
+import { THEME, type ViewportScene } from './scene'
+import type { Doc, DocNode } from '../model/types'
+
+// Content hash of a node subtree (JSON of the node; for groups, recursive
+// hashes of its children — same idea as evaluate.ts).
+function nodeHash(node: DocNode, doc: Doc): string {
+  if (node.type === 'shape') return JSON.stringify(node)
+  const childHashes = node.children
+    .map((cid) => (doc.nodes[cid] ? nodeHash(doc.nodes[cid], doc) : null))
+    .filter((h): h is string => h !== null)
+  return JSON.stringify({
+    type: node.type,
+    transform: node.transform,
+    name: node.name,
+    color: node.color,
+    hole: node.hole,
+    hidden: node.hidden,
+    children: childHashes,
+  })
+}
+
+interface Entry {
+  mesh: THREE.Mesh
+  hash: string
+  holeEdges: THREE.LineSegments | null // hole outline (non-interactive)
+  selEdges: THREE.LineSegments | null // selection outline (non-interactive)
+}
+
+export interface ViewportSync {
+  dispose(): void
+}
+
+function disposeObject(obj: THREE.Object3D): void {
+  const o = obj as THREE.Mesh
+  if (o.geometry) o.geometry.dispose()
+  if (o.material) {
+    const mats = Array.isArray(o.material) ? o.material : [o.material]
+    mats.forEach((m) => m.dispose())
+  }
+}
+
+export function createSync(scene: ViewportScene): ViewportSync {
+  const { objectsRoot, overlayRoot } = scene
+  const entries = new Map<string, Entry>()
+  let selectionBoxLines: THREE.LineSegments | null = null
+  let disposed = false
+
+  const makeMaterial = (node: DocNode): THREE.MeshStandardMaterial => {
+    if (node.hole) {
+      return new THREE.MeshStandardMaterial({
+        color: new THREE.Color(THEME.holeColor),
+        roughness: 0.55,
+        metalness: 0.05,
+        flatShading: true,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+      })
+    }
+    const mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(node.color),
+      roughness: 0.55,
+      metalness: 0.05,
+      flatShading: true,
+    })
+    if (!node.locked) {
+      // Slightly emissive tint on selectable (unlocked) solids.
+      mat.emissive = new THREE.Color(THEME.selection)
+      mat.emissiveIntensity = 0.15
+    }
+    return mat
+  }
+
+  const makeLines = (
+    geometry: THREE.BufferGeometry,
+    color: string,
+    dashed = false,
+  ): THREE.LineSegments => {
+    const eg = new THREE.EdgesGeometry(geometry, 20)
+    const material = dashed
+      ? new THREE.LineDashedMaterial({
+          color: new THREE.Color(color),
+          dashSize: 1.5,
+          gapSize: 1,
+          transparent: true,
+          opacity: 0.7,
+        })
+      : new THREE.LineBasicMaterial({ color: new THREE.Color(color) })
+    const lines = new THREE.LineSegments(eg, material)
+    lines.raycast = () => {} // overlays never intercept picking
+    lines.computeLineDistances()
+    return lines
+  }
+
+  const disposeEntry = (entry: Entry): void => {
+    objectsRoot.remove(entry.mesh)
+    disposeObject(entry.mesh)
+    if (entry.holeEdges) {
+      objectsRoot.remove(entry.holeEdges)
+      disposeObject(entry.holeEdges)
+    }
+    if (entry.selEdges) {
+      objectsRoot.remove(entry.selEdges)
+      disposeObject(entry.selEdges)
+    }
+  }
+
+  const updateSelectionBox = (): void => {
+    if (selectionBoxLines) {
+      overlayRoot.remove(selectionBoxLines)
+      disposeObject(selectionBoxLines)
+      selectionBoxLines = null
+    }
+    const state = useStore.getState()
+    if (state.selection.length === 0) return
+    const doc = state.doc
+    const box = new THREE.Box3()
+    let any = false
+    for (const id of state.selection) {
+      if (!doc.nodes[id]) continue
+      try {
+        const bb = worldBBox(doc, id)
+        box.expandByPoint(new THREE.Vector3(bb.min[0], bb.min[1], bb.min[2]))
+        box.expandByPoint(new THREE.Vector3(bb.max[0], bb.max[1], bb.max[2]))
+        any = true
+      } catch (err) {
+        console.error(`selection bbox failed for ${id}`, err)
+      }
+    }
+    if (!any || box.isEmpty()) return
+    const center = box.getCenter(new THREE.Vector3())
+    const size = box.getSize(new THREE.Vector3())
+    const geo = new THREE.BoxGeometry(size.x, size.y, size.z)
+    const edges = new THREE.EdgesGeometry(geo)
+    geo.dispose()
+    const lines = new THREE.LineSegments(
+      edges,
+      new THREE.LineDashedMaterial({
+        color: new THREE.Color(THEME.selection),
+        dashSize: 1.5,
+        gapSize: 1,
+        transparent: true,
+        opacity: 0.65,
+      }),
+    )
+    lines.raycast = () => {}
+    lines.computeLineDistances()
+    lines.position.copy(center)
+    overlayRoot.add(lines)
+    selectionBoxLines = lines
+  }
+
+  const sync = (): void => {
+    if (disposed) return
+    const state = useStore.getState()
+    const doc = state.doc
+    const selected = new Set(state.selection)
+
+    // Workplane tracks doc settings.
+    scene.setWorkplane(doc.settings.workplaneSize)
+
+    // Drop meshes for removed / hidden nodes.
+    const liveIds = new Set(
+      doc.rootOrder.filter((id) => {
+        const n = doc.nodes[id]
+        return n && !n.hidden
+      }),
+    )
+    for (const [id, entry] of entries) {
+      if (!liveIds.has(id)) {
+        disposeEntry(entry)
+        entries.delete(id)
+      }
+    }
+
+    // Build or update a mesh per live node.
+    for (const id of doc.rootOrder) {
+      const node = doc.nodes[id]
+      if (!node || node.hidden) continue
+
+      const hash = nodeHash(node, doc)
+      const existing = entries.get(id)
+      if (existing && existing.hash === hash) continue // geometry unchanged
+
+      let geometry: THREE.BufferGeometry
+      try {
+        geometry = toBufferGeometry(evaluateWorld(doc, id))
+        geometry.computeBoundingSphere() // required for raycasting
+      } catch (err) {
+        console.error(`evaluate failed for ${id}`, err)
+        continue
+      }
+
+      if (existing) {
+        // Replace geometry + material; dispose the old ones.
+        objectsRoot.remove(existing.mesh)
+        disposeObject(existing.mesh)
+        if (existing.holeEdges) {
+          objectsRoot.remove(existing.holeEdges)
+          disposeObject(existing.holeEdges)
+        }
+        if (existing.selEdges) {
+          objectsRoot.remove(existing.selEdges)
+          disposeObject(existing.selEdges)
+        }
+      }
+
+      const mesh = new THREE.Mesh(geometry, makeMaterial(node))
+      mesh.userData.nodeId = id
+      objectsRoot.add(mesh)
+      mesh.updateMatrixWorld(true) // ensure world matrix is current for raycasting
+
+      const holeEdges = node.hole ? makeLines(geometry, THEME.holeEdge) : null
+      if (holeEdges) {
+        holeEdges.userData.nodeId = id
+        objectsRoot.add(holeEdges)
+      }
+
+      const selEdges = selected.has(id) ? makeLines(geometry, THEME.selection) : null
+      if (selEdges) {
+        selEdges.userData.nodeId = id
+        objectsRoot.add(selEdges)
+      }
+
+      entries.set(id, { mesh, hash, holeEdges, selEdges })
+    }
+
+    updateSelectionBox()
+    scene.requestRender()
+  }
+
+  const unsub = useStore.subscribe(sync)
+  sync()
+
+  const dispose = (): void => {
+    if (disposed) return
+    disposed = true
+    unsub()
+    for (const entry of entries.values()) disposeEntry(entry)
+    entries.clear()
+    if (selectionBoxLines) {
+      overlayRoot.remove(selectionBoxLines)
+      disposeObject(selectionBoxLines)
+      selectionBoxLines = null
+    }
+  }
+
+  return { dispose }
+}

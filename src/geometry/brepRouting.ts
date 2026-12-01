@@ -125,6 +125,10 @@ export function requestBrepMesh(doc: Doc, id: string): MeshAsset | null {
     })
 
   inFlight.set(hash, promise)
+  // Internal observer: consume the rejection so only flushBrep (which awaits
+  // the same promise) sees it; avoids an "unhandled rejection" for the
+  // requestBrepMesh pipeline itself.
+  promise.catch(() => {})
   return null
 }
 

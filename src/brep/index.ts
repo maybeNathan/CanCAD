@@ -49,7 +49,7 @@ export function createBrepApi(): BrepApi {
           a: e.a,
           b: e.b,
           mid: e.mid,
-          ref: { mid, dir: unitDir },
+          ref: refFor(doc, id, mid, unitDir),
         }
       })
     },
@@ -143,7 +143,7 @@ export function createNodeBrepApi(
           a: e.a,
           b: e.b,
           mid: e.mid,
-          ref: { mid: e.mid, dir: unitDir },
+          ref: refFor(doc, id, [e.mid[0], e.mid[1], e.mid[2]], unitDir),
         }
       })
       return Promise.resolve(result)
@@ -161,3 +161,14 @@ export function createNodeBrepApi(
 
 export { brepStatus, brepBuild, brepEdges } from './client'
 export type { BrepStatus } from './client'
+
+/** EdgeRef for a picked edge: ShapeNode mids are normalized by the node size (resize-stable),
+ *  GroupNode mids stay in raw local mm — must mirror recipe.ts' denormalization. */
+function refFor(doc: Doc, id: string, mid: Vec3, dir: Vec3): EdgeRef {
+  const n = doc.nodes[id]
+  if (n && n.type === 'shape') {
+    const sz = n.size
+    return { mid: [mid[0] / sz[0], mid[1] / sz[1], mid[2] / sz[2]], dir }
+  }
+  return { mid, dir }
+}

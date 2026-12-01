@@ -255,7 +255,8 @@ describe('edge refs from edges()', () => {
       kind: 'box',
       size: [40, 20, 10],
       fillets: [{
-        edges: { kind: 'refs', refs, normalizeBy: [20, 20, 20] } as EdgeSelector,
+        // refs are size-normalized, so they are denormalized by the CURRENT size
+        edges: { kind: 'refs', refs, normalizeBy: [40, 20, 10] } as EdgeSelector,
         radius: 2,
         style: 'round',
       }],
@@ -263,8 +264,22 @@ describe('edge refs from edges()', () => {
     const mesh = buildMesh(bigRecipe)
     const closed = checkClosed(mesh)
     expect(closed.bad).toBe(0)
+    // exactly the 4 top edges: loss ≈ (1 − π/4)·r²·perimeter = 0.2146·4·120 ≈ 103 mm³
+    const vol = meshVolume(mesh)
+    expect(vol).toBeGreaterThan(8000 - 103 * 1.1)
+    expect(vol).toBeLessThan(8000 - 103 * 0.9)
   })
 })
+
+function meshVolume(m: { positions: Float32Array; indices: Uint32Array }): number {
+  let v = 0
+  const p = m.positions, ix = m.indices
+  for (let i = 0; i < ix.length; i += 3) {
+    const a = ix[i] * 3, b = ix[i + 1] * 3, c = ix[i + 2] * 3
+    v += (p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) - p[a + 1] * (p[b] * p[c + 2] - p[b + 2] * p[c]) + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c])) / 6
+  }
+  return Math.abs(v)
+}
 
 // ---------- Group with hole + fillet ----------
 
@@ -646,4 +661,63 @@ describe('torus', () => {
     }
     expect(() => buildMesh(recipe)).toThrow(/torus not supported/)
   })
+})
+
+// ---------- End-to-end through the BrepApi (orchestrator) ----------
+import { createNodeBrepApi } from '../src/brep/index'
+import { addShape, updateNode } from '../src/model/ops'
+
+describe('BrepApi end-to-end: pick → fillet → resize', () => {
+  const volOf = (m: { positions: number[] | Float32Array; indices: number[] | Uint32Array }) =>
+    meshVolume({ positions: Float32Array.from(m.positions as any), indices: Uint32Array.from(m.indices as any) })
+
+  it('refs picked from edges() fillet exactly those edges, and survive a resize', async () => {
+    const api = createNodeBrepApi()
+    let doc = emptyDoc()
+    const r = addShape(doc, { kind: 'box', size: [30, 20, 10], params: {}, color: '#f00' })
+    doc = r.doc
+    const edges = await api.edges(doc, r.id)
+    expect(edges.length).toBe(12)
+    // pick the two top edges running along X (y = ±10, z = 10)
+    const picked = edges.filter((e) => Math.abs(e.a[2] - 10) < 1e-6 && Math.abs(e.b[2] - 10) < 1e-6 && Math.abs(e.a[1] - e.b[1]) < 1e-6)
+    expect(picked.length).toBe(2)
+    doc = updateNode(doc, r.id, { fillets: [{ id: 'f1', edges: { kind: 'refs', refs: picked.map((e) => e.ref) }, radius: 2, style: 'round' }] } as any)
+    const loss = (1 - Math.PI / 4) * 4 // per mm of edge for r=2
+    const v1 = volOf(await api.mesh(doc, r.id))
+    expect(v1).toBeCloseTo(6000 - loss * 2 * 30, -1)
+    // resize: the same two long top edges are still the ones filleted
+    doc = updateNode(doc, r.id, { size: [50, 20, 12] } as any)
+    const v2 = volOf(await api.mesh(doc, r.id))
+    expect(v2).toBeCloseTo(50 * 20 * 12 - loss * 2 * 50, -1)
+  })
+
+  it('filleted extruded shapes keep the exact footprint of the unfilleted shape', async () => {
+    const api = createNodeBrepApi()
+    // (not wedge: chamfering its top ridge legitimately lowers its peak)
+    for (const kind of ['star', 'polygon', 'tube'] as const) {
+      let doc = emptyDoc()
+      const r = addShape(doc, { kind, size: [30, 24, 10], params: {}, color: '#f00' })
+      doc = updateNode(r.doc, r.id, { fillets: [{ id: 'f', edges: { kind: 'top' }, radius: 0.5, style: 'chamfer' }] } as any)
+      const m = await api.mesh(doc, r.id)
+      const p = Float32Array.from(m.positions as any)
+      const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]
+      for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[i + k]); mx[k] = Math.max(mx[k], p[i + k]) }
+      const ext = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]]
+      expect(ext[0], `${kind} W`).toBeCloseTo(30, 1)
+      expect(ext[1], `${kind} D`).toBeCloseTo(24, 1)
+      expect(ext[2], `${kind} H`).toBeCloseTo(10, 1)
+      expect(mn[2], `${kind} base`).toBeCloseTo(0, 3)
+    }
+  })
+})
+
+describe('fillet guards', () => {
+  it('an oversized radius is clamped (OpenCascade used to hang on r=8 for a 10 mm cube)', async () => {
+    const api = createNodeBrepApi()
+    let doc = emptyDoc()
+    const r = addShape(doc, { kind: 'box', size: [10, 10, 10], params: {}, color: '#f00' })
+    doc = updateNode(r.doc, r.id, { fillets: [{ id: 'f', edges: { kind: 'top' }, radius: 8, style: 'round' }] } as any)
+    const m = await api.mesh(doc, r.id)
+    expect(m.indices.length).toBeGreaterThan(0)
+  }, 20_000)
 })

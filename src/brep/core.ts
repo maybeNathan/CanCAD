@@ -70,48 +70,10 @@ function edgeMatch(e: any, sel: EdgeSelector, minZ: number, maxZ: number): boole
     case 'vertical':
       return Math.abs(a[0] - b[0]) < eps && Math.abs(a[1] - b[1]) < eps
     case 'refs':
-      return edgeMatchByRefs(e, sel, minZ, maxZ)
+      return false // handled in applyFillet via matchRefs (needs all edges)
     default:
       return false
   }
-}
-
-function edgeMatchByRefs(
-  e: any,
-  sel: { kind: 'refs'; refs: EdgeRef[]; normalizeBy?: Vec3 },
-  _minZ: number,
-  _maxZ: number,
-): boolean {
-  const { a, b } = edgePoints(e)
-  const mid: Vec3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]
-  const dir: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-  const len = Math.sqrt(dir[0] ** 2 + dir[1] ** 2 + dir[2] ** 2)
-  const unitDir: Vec3 = len > 1e-12 ? [dir[0] / len, dir[1] / len, dir[2] / len] : [0, 0, 1]
-
-  for (const ref of sel.refs) {
-    // Normalize the edge mid if normalizeBy is set.
-    const edgeMid = sel.normalizeBy
-      ? [mid[0] / sel.normalizeBy[0], mid[1] / sel.normalizeBy[1], mid[2] / sel.normalizeBy[2]]
-      : mid
-
-    // Direction check
-    const dot = Math.abs(
-      ref.dir[0] * unitDir[0] +
-      ref.dir[1] * unitDir[1] +
-      ref.dir[2] * unitDir[2],
-    )
-    if (dot > 0.95) {
-      // Distance check
-      const dx = edgeMid[0] - ref.mid[0]
-      const dy = edgeMid[1] - ref.mid[1]
-      const dz = edgeMid[2] - ref.mid[2]
-      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
-      if (dist < 1.5) { // normalized tolerance (larger for cross-size matching)
-        return true
-      }
-    }
-  }
-  return false
 }
 
 function applyTransform(shape: any, t?: NodeTransform): any {
@@ -142,15 +104,39 @@ function applyMirrorShape(shape: any, mirror?: Vec3): any {
 
 function applyFillet(shape: any, op: FilletOp): any {
   const bb = bboxOf(shape)
+  // Guard: radii ≥ half the smallest extent can make OpenCascade hang; clamp just below it.
+  const minExt = Math.min(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2])
+  if (op.radius >= minExt * 0.49) op = { ...op, radius: minExt * 0.49 }
+  // 'refs': choose the single nearest parallel edge per ref over ALL edges (matchRefs),
+  // then let the filter accept exactly those edges.
+  let chosen: Vec3[] | null = null
+  if (op.edges.kind === 'refs') {
+    const all = (shape.edges as any[]).map((e) => edgePoints(e))
+    const idx = matchRefs(all, op.edges.refs, op.edges.normalizeBy)
+    chosen = idx.filter((i) => i >= 0).map((i) => all[i].mid)
+  }
+  const tol = 1e-6 * Math.max(1, ...bb.max.map((v, i) => v - bb.min[i]))
+  const isChosen = (e: any): boolean => {
+    const m = edgePoints(e).mid
+    return chosen!.some((c) => Math.abs(c[0] - m[0]) < tol && Math.abs(c[1] - m[1]) < tol && Math.abs(c[2] - m[2]) < tol)
+  }
   const filter = (f: any) =>
     f.and([
       (fe: any) =>
         fe.when((el: any) =>
-          edgeMatch(el.element, op.edges, bb.min[2], bb.max[2]),
+          chosen ? isChosen(el.element) : edgeMatch(el.element, op.edges, bb.min[2], bb.max[2]),
         ),
     ])
-  const result =
-    op.style === 'chamfer' ? shape.chamfer(op.radius, filter) : shape.fillet(op.radius, filter)
+  let result: any
+  try {
+    result = op.style === 'chamfer' ? shape.chamfer(op.radius, filter) : shape.fillet(op.radius, filter)
+  } catch (err: any) {
+    shape.delete()
+    // OpenCascade throws message-less wasm exceptions; turn them into something a user can act on.
+    const what = op.style === 'chamfer' ? 'Chamfer' : 'Fillet'
+    const detail = typeof err?.message === 'string' && err.message ? ` (${err.message})` : ''
+    throw new Error(`${what} of ${op.radius} mm failed — try a smaller radius or fewer edges${detail}`)
+  }
   shape.delete()
   return result
 }
@@ -285,19 +271,29 @@ function buildPrimitive(node: Recipe): any {
       const rings = node.profile ?? [[]]
       const height = node.height ?? h
       const plane = node.plane ?? 'XY'
-      const sk = new R.Sketcher(plane)
-      for (let r = 0; r < rings.length; r++) {
-        const ring = rings[r]
-        if (ring.length === 0) continue
-        for (let i = 0; i < ring.length; i++) {
-          const p = ring[i]
-          if (i === 0) sk.movePointerTo([p[0], p[1]])
-          else sk.lineTo([p[0], p[1]])
+      // One sketch per ring (a single Sketcher can't hold several closed loops).
+      // EvenOdd: a ring nested inside an odd number of other rings is a hole.
+      const valid = rings.filter((r) => r.length >= 3)
+      const inside = (pt: number[], ring: number[][]): boolean => {
+        let c = false
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+          const [xi, yi] = ring[i], [xj, yj] = ring[j]
+          if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) c = !c
         }
-        sk.close()
+        return c
       }
-      const sketch = sk.done()
-      s = sketch.extrude(height)
+      const solids: any[] = []
+      const holes: any[] = []
+      valid.forEach((ring, idx) => {
+        const depth = valid.reduce((n, other, j) => (j !== idx && inside(ring[0], other) ? n + 1 : n), 0)
+        const sk = new R.Sketcher(plane)
+        ring.forEach((p, i) => (i === 0 ? sk.movePointerTo([p[0], p[1]]) : sk.lineTo([p[0], p[1]])))
+        const solid = sk.close().extrude(height)
+        ;(depth % 2 === 0 ? solids : holes).push(solid)
+      })
+      if (solids.length === 0) throw new Error('extrude profile has no outer ring')
+      s = solids.length === 1 ? solids[0] : solids[0].fuse(solids.slice(1))
+      if (holes.length) s = s.cut(holes.length === 1 ? holes[0] : holes[0].fuse(holes.slice(1)))
       break
     }
     default:

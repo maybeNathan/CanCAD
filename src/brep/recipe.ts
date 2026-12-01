@@ -284,7 +284,10 @@ function _extrudeRecipe(node: ShapeNode, plane: 'XY' | 'XZ'): Recipe {
   const [w, d, h] = node.size
   // For these shapes, the profile is in the XY plane and extruded along Z.
   // If plane is XZ, we need to swap d and h in the recipe.
-  const profile = _profileForKind(node.kind, node.params, [w, d, h])
+  // Fit the profile to the exact footprint (same semantics as the manifold shapes' fitToSize),
+  // so the filleted B-rep matches the unfilleted placeholder's size.
+  const fw = w, fd = plane === 'XZ' ? h : d
+  const profile = _fitRings(_profileForKind(node.kind, node.params, [w, d, h]), fw, fd, plane === 'XZ')
   return {
     kind: 'extrude',
     size: [w, d, h],
@@ -515,4 +518,14 @@ function _filletEdgesToSelector(
     }
   }
   return { kind: edges.kind as 'all' | 'top' | 'bottom' | 'vertical' }
+}
+
+/** Scale/translate rings so their bbox is [-w/2,w/2] × ([-d/2,d/2], or [0,d] when baseAtZero). */
+function _fitRings(rings: number[][][], w: number, d: number, baseAtZero: boolean): number[][][] {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+  for (const r of rings) for (const [x, y] of r) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
+  const sx = x1 > x0 ? w / (x1 - x0) : 1
+  const sy = y1 > y0 ? d / (y1 - y0) : 1
+  const ty = baseAtZero ? 0 : -d / 2
+  return rings.map((r) => r.map(([x, y]) => [(x - x0) * sx - w / 2, (y - y0) * sy + ty]))
 }

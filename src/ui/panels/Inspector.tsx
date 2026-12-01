@@ -16,9 +16,15 @@ const PRESET_COLORS = [
 ]
 
 // SVG icons for align buttons
-const ALIGN_MIN = `<svg viewBox="0 0 16 16"><rect x="2" y="4" width="3" height="8" fill="currentColor" rx="0.5"/><rect x="11" y="2" width="3" height="12" fill="currentColor" rx="0.5"/></svg>`
-const ALIGN_CX = `<svg viewBox="0 0 16 16"><rect x="2" y="2" width="3" height="12" fill="currentColor" rx="0.5"/><rect x="11" y="4" width="3" height="8" fill="currentColor" rx="0.5"/></svg>`
-const ALIGN_MAX = `<svg viewBox="0 0 16 16"><rect x="2" y="2" width="3" height="12" fill="currentColor" rx="0.5"/><rect x="11" y="4" width="3" height="8" fill="currentColor" rx="0.5"/></svg>`
+const ALIGN_MIN = <svg viewBox="0 0 16 16"><rect x="2" y="4" width="3" height="8" fill="currentColor" rx="0.5"/><rect x="11" y="2" width="3" height="12" fill="currentColor" rx="0.5"/></svg>
+const ALIGN_CX = <svg viewBox="0 0 16 16"><rect x="2" y="2" width="3" height="12" fill="currentColor" rx="0.5"/><rect x="11" y="4" width="3" height="8" fill="currentColor" rx="0.5"/></svg>
+const ALIGN_MAX = <svg viewBox="0 0 16 16"><rect x="2" y="2" width="3" height="12" fill="currentColor" rx="0.5"/><rect x="11" y="4" width="3" height="8" fill="currentColor" rx="0.5"/></svg>
+
+// Eye and lock icons as JSX
+const EYE_ON = <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 3C3.5 3 1 8 1 8s2.5 5 7 5 7-5 7-5-2.5-5-7-5zm0 8a3 3 0 110-6 3 3 0 010 6z"/></svg>
+const EYE_OFF = <svg viewBox="0 0 16 16" fill="currentColor"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5zm7-3a3 3 0 100 6 3 3 0 000-6z"/></svg>
+const LOCK_ON = <svg viewBox="0 0 16 16" fill="currentColor"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm1 6a1 1 0 102 0 1 1 0 00-2 0zm4 0a1 1 0 102 0 1 1 0 00-2 0z"/></svg>
+const LOCK_OFF = <svg viewBox="0 0 16 16" fill="currentColor"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm2 6a1 1 0 102 0 1 1 0 00-2 0z"/></svg>
 
 export default function Inspector() {
   const doc = useStore((s) => s.doc)
@@ -410,13 +416,6 @@ function MultiInspector({
     </div>
   )
 }
-
-// ── Shared SVG icons ───────────────────────────────────────────────
-
-const EYE_ON = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 3C3.5 3 1 8 1 8s2.5 5 7 5 7-5 7-5-2.5-5-7-5zm0 8a3 3 0 110-6 3 3 0 010 6z"/></svg>`
-const EYE_OFF = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5zm7-3a3 3 0 100 6 3 3 0 000-6z"/></svg>`
-const LOCK_ON = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm1 6a1 1 0 102 0 1 1 0 00-2 0zm4 0a1 1 0 102 0 1 1 0 00-2 0z"/></svg>`
-const LOCK_OFF = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M12 6V4a4 4 0 00-8 0v2H3v9h10V6h-1zm-6-2a2 2 0 114 0v2H6V4zm2 6a1 1 0 102 0 1 1 0 00-2 0z"/></svg>`
 
 // ── Field components ───────────────────────────────────────────────
 

@@ -248,6 +248,7 @@
 
 .bf-shape-tile:active {
   cursor: grabbing;
+  background: #e8ecf0;
 }
 
 .bf-shape-tile svg {

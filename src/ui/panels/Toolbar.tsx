@@ -1,5 +1,5 @@
 // BoolForge — Toolbar component (top bar).
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useStore } from '../../model/store'
 import { emptyDoc } from '../../model/types'
 import { SHAPES } from '../../geometry/shapes'
@@ -9,24 +9,25 @@ import { exportDoc } from '../../io/exportDoc'
 import { parseSTL } from '../../io/stl'
 import { parseOBJ } from '../../io/obj'
 import { useToastStore } from './ToastStore'
+import { ShapeIcon } from './icons'
 import './panels.css'
 
-// SVG icons (inline for toolbar buttons)
+// SVG icons as JSX elements
 const ICONS = {
-  new: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1a1 1 0 011 1v4h4a1 1 0 110 2H9v4a1 1 0 11-2 0V8H3a1 1 0 110-2h4V2a1 1 0 011-1z"/></svg>`,
-  open: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 3a2 2 0 012-2h4l2 2h4a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V3z"/></svg>`,
-  save: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 2a1 1 0 011 1v10a1 1 0 01-1 1h1a1 1 0 011-1V9h6v4a1 1 0 01-1 1h1a1 1 0 011-1V3a1 1 0 01-1-1H3zm2 3h6v3H5V5z"/></svg>`,
-  undo: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M4.5 4L1 8l3.5 4V9h4a5 5 0 01-5 5H3v-1.5h0.5a3.5 3.5 0 000-7H4V4z"/></svg>`,
-  redo: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M11.5 4L15 8l-3.5 4V9h-4a5 5 0 015 5h1.5V11.5h-.5a3.5 3.5 0 000-7H12V4z"/></svg>`,
-  copy: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 5a1 1 0 011-1h5a1 1 0 011 1v5a1 1 0 01-1 1H6a1 1 0 01-1-1V5zm2 2h2V6H7v1z"/><path d="M3 3a1 1 0 011-1h5a1 1 0 011 1v5a1 1 0 01-1 1H4a1 1 0 01-1-1V3zm2 2h2V4H5v1z"/></svg>`,
-  paste: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M6 2a1 1 0 011 1v1h2V3a1 1 0 112 0v1h2a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h2V3a1 1 0 011-1zm-2 4v8h8V6H4z"/></svg>`,
-  duplicate: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 4a1 1 0 011-1h5a1 1 0 011 1v5a1 1 0 01-1 1H5a1 1 0 01-1-1V4zm2 2h2V5H6v1z"/><path d="M8 8a1 1 0 011-1h1a1 1 0 011 1v1a1 1 0 01-1 1H9a1 1 0 01-1-1V8z"/></svg>`,
-  delete: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 2a1 1 0 011 1v1h4V3a1 1 0 112 0v1h2v1H4V4h2V3a1 1 0 011-1zm-1 4h8v9a1 1 0 01-1 1H5a1 1 0 01-1-1V6z"/></svg>`,
-  group: `<svg viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>`,
-  ungroup: `<svg viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`,
-  hole: `<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>`,
-  mirror: `<svg viewBox="0 0 16 16" fill="currentColor"><line x1="8" y1="2" x2="8" y2="14" stroke="currentColor" stroke-width="1"/><path d="M4 4L2 8l2 4" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M12 4l2 4-2 4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>`,
-  export: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1l4 4h-3v4h-2V5H4l4-4z"/><path d="M2 11v3a1 1 0 001 1h10a1 1 0 001-1v-3h-2v2H4v-2H2z"/></svg>`,
+  new: <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1a1 1 0 011 1v4h4a1 1 0 110 2H9v4a1 1 0 11-2 0V8H3a1 1 0 110-2h4V2a1 1 0 011-1z"/></svg>,
+  open: <svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 3a2 2 0 012-2h4l2 2h4a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V3z"/></svg>,
+  save: <svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 2a1 1 0 011 1v10a1 1 0 01-1 1h1a1 1 0 011-1V9h6v4a1 1 0 01-1 1h1a1 1 0 011-1V3a1 1 0 01-1-1H3zm2 3h6v3H5V5z"/></svg>,
+  undo: <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4.5 4L1 8l3.5 4V9h4a5 5 0 01-5 5H3v-1.5h0.5a3.5 3.5 0 000-7H4V4z"/></svg>,
+  redo: <svg viewBox="0 0 16 16" fill="currentColor"><path d="M11.5 4L15 8l-3.5 4V9h-4a5 5 0 015 5h1.5V11.5h-.5a3.5 3.5 0 000-7H12V4z"/></svg>,
+  copy: <svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 5a1 1 0 011-1h5a1 1 0 011 1v5a1 1 0 01-1 1H6a1 1 0 01-1-1V5zm2 2h2V6H7v1z"/><path d="M3 3a1 1 0 011-1h5a1 1 0 011 1v5a1 1 0 01-1 1H4a1 1 0 01-1-1V3zm2 2h2V4H5v1z"/></svg>,
+  paste: <svg viewBox="0 0 16 16" fill="currentColor"><path d="M6 2a1 1 0 011 1v1h2V3a1 1 0 112 0v1h2a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h2V3a1 1 0 011-1zm-2 4v8h8V6H4z"/></svg>,
+  duplicate: <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 4a1 1 0 011-1h5a1 1 0 011 1v5a1 1 0 01-1 1H5a1 1 0 01-1-1V4zm2 2h2V5H6v1z"/><path d="M8 8a1 1 0 011-1h1a1 1 0 011 1v1a1 1 0 01-1 1H9a1 1 0 01-1-1V8z"/></svg>,
+  delete: <svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 2a1 1 0 011 1v1h4V3a1 1 0 112 0v1h2v1H4V4h2V3a1 1 0 011-1zm-1 4h8v9a1 1 0 01-1 1H5a1 1 0 01-1-1V6z"/></svg>,
+  group: <svg viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>,
+  ungroup: <svg viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>,
+  hole: <svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>,
+  mirror: <svg viewBox="0 0 16 16" fill="currentColor"><line x1="8" y1="2" x2="8" y2="14" stroke="currentColor" stroke-width="1"/><path d="M4 4L2 8l2 4" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M12 4l2 4-2 4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>,
+  export: <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1l4 4h-3v4h-2V5H4l4-4z"/><path d="M2 11v3a1 1 0 001 1h10a1 1 0 001-1v-3h-2v2H4v-2H2z"/></svg>,
 }
 
 export default function Toolbar() {

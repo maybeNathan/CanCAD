@@ -92,10 +92,9 @@ export default function Outliner() {
     const isEditing = editing === id
     const isSel = isSelected(id)
 
-    const colorDot = (node.hole
-      ? `background: repeating-linear-gradient(45deg, ${node.color}, ${node.color} 1px, #e8ecf0 1px, #e8ecf0 3px)`
-      : `background: ${node.color}`
-    ) as React.CSSProperties
+    const colorDot: React.CSSProperties = node.hole
+      ? { background: `repeating-linear-gradient(45deg, ${node.color}, ${node.color} 1px, #e8ecf0 1px, #e8ecf0 3px)` }
+      : { background: node.color }
 
     return (
       <>

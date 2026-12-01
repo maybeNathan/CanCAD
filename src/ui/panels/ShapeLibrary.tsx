@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useStore } from '../../model/store'
 import { SHAPE_LIST, SHAPES } from '../../geometry/shapes'
 import type { ShapeKind } from '../../model/types'
-import { shapeIcon } from './icons'
+import { ShapeIcon } from './icons'
 import './panels.css'
 
 export default function ShapeLibrary() {
@@ -52,20 +52,19 @@ export default function ShapeLibrary() {
             </div>
             <div className="bf-shape-grid">
               {defs.map((def) => (
-                <div
+                <button
                   key={def.kind}
+                  type="button"
                   className="bf-shape-tile"
                   draggable
                   onDragStart={(e) => handleDragStart(def.kind, e)}
                   onClick={() => handleAdd(def.kind)}
+                  aria-label={def.label}
+                  title={def.label}
                 >
-                  <div
-                    dangerouslySetInnerHTML={{
-                      __html: shapeIcon(def.kind, def.defaultColor),
-                    }}
-                  />
+                  <ShapeIcon kind={def.kind} color={def.defaultColor} />
                   <span className="bf-shape-tile-label">{def.label}</span>
-                </div>
+                </button>
               ))}
             </div>
           </div>

@@ -1,0 +1,536 @@
+// BoolForge v2 pure doc ops. Every mutating function takes a Doc and returns a
+// NEW Doc (structuredClone); the input is never mutated.
+import * as THREE from 'three'
+import type {
+  Doc,
+  DocNode,
+  GroupNode,
+  ParamValue,
+  ShapeKind,
+  ShapeNode,
+  Vec3,
+} from './types'
+import { newId } from './ids'
+
+const DEG2RAD = Math.PI / 180
+
+function clone(doc: Doc): Doc {
+  return structuredClone(doc)
+}
+
+function round3(v: number): number {
+  return Math.round(v * 1e9) / 1e9
+}
+
+function roundVec(v: Vec3): Vec3 {
+  return [round3(v[0]), round3(v[1]), round3(v[2])]
+}
+
+function defaultColor(kind: ShapeKind): string {
+  switch (kind) {
+    case 'box':
+      return '#e8562a'
+    case 'cylinder':
+      return '#2d6cdf'
+    case 'sphere':
+      return '#18b69e'
+    case 'cone':
+    case 'pyramid':
+      return '#f2a900'
+    case 'torus':
+    case 'tube':
+      return '#8b5cf6'
+    default:
+      return '#64748b'
+  }
+}
+
+// Default bounding-box size per kind (matches the shape library defaults).
+function defaultSize(kind: ShapeKind): Vec3 {
+  switch (kind) {
+    case 'box':
+      return [15, 15, 10]
+    case 'cylinder':
+      return [15, 15, 10]
+    case 'sphere':
+      return [10, 10, 10]
+    case 'cone':
+      return [15, 15, 15]
+    case 'torus':
+      return [15, 15, 8]
+    case 'wedge':
+      return [15, 15, 10]
+    case 'pyramid':
+      return [15, 15, 15]
+    case 'tube':
+      return [15, 15, 15]
+    case 'halfSphere':
+      return [15, 15, 7.5]
+    case 'paraboloid':
+      return [15, 15, 10]
+    case 'roof':
+      return [15, 15, 7.5]
+    case 'polygon':
+      return [15, 15, 10]
+    case 'star':
+      return [15, 15, 10]
+    case 'heart':
+      return [15, 15, 5]
+    case 'text':
+      return [30, 15, 5]
+    case 'mesh':
+      return [20, 20, 20]
+    default:
+      return [15, 15, 10]
+  }
+}
+
+function labelFor(kind: ShapeKind): string {
+  switch (kind) {
+    case 'halfSphere':
+      return 'Half Sphere'
+    case 'paraboloid':
+      return 'Paraboloid'
+    default:
+      return kind[0].toUpperCase() + kind.slice(1)
+  }
+}
+
+function runningNumber(doc: Doc, baseName: string): number {
+  let max = 0
+  for (const n of Object.values(doc.nodes)) {
+    if (n.name === baseName) continue
+    const m = n.name.match(/^(.*?)\s+(\d+)$/)
+    if (m && m[1] === baseName) max = Math.max(max, parseInt(m[2], 10))
+  }
+  return max + 1
+}
+
+// ---------- queries ----------
+
+export function getChildren(doc: Doc, parentId: string | null): string[] {
+  if (parentId === null) return [...doc.rootOrder]
+  const g = doc.nodes[parentId]
+  return g && g.type === 'group' ? [...(g as GroupNode).children] : []
+}
+
+export interface Clipboard {
+  nodes: Record<string, DocNode>
+  roots: string[]
+}
+
+// Deep copy of nodes + all descendants (for the clipboard).
+export function collectSubtree(doc: Doc, ids: string[]): Clipboard {
+  const nodes: Record<string, DocNode> = {}
+  const seen = new Set<string>()
+  const roots: string[] = []
+  const walk = (id: string): void => {
+    if (seen.has(id)) return
+    const n = doc.nodes[id]
+    if (!n) return
+    seen.add(id)
+    nodes[id] = structuredClone(n)
+    if (n.type === 'group') {
+      for (const cid of n.children) walk(cid)
+    }
+  }
+  for (const id of ids) {
+    if (!doc.nodes[id]) continue
+    walk(id)
+    roots.push(id)
+  }
+  return { nodes, roots }
+}
+
+// ---------- mutations ----------
+
+export interface AddShapeInit {
+  kind: ShapeKind
+  size?: Vec3
+  params?: Record<string, ParamValue>
+  color?: string
+  name?: string
+  transform?: Partial<Pick<ShapeNode['transform'], 'position' | 'rotation'>> & Partial<ShapeNode['transform']>
+  hole?: boolean
+}
+
+export function addShape(
+  doc: Doc,
+  init: AddShapeInit,
+): { doc: Doc; id: string } {
+  const d = clone(doc)
+  const id = newId('n')
+  const kind = init.kind
+  const baseName = init.name ?? `${labelFor(kind)} ${runningNumber(d, labelFor(kind))}`
+  d.nodes[id] = {
+    id,
+    name: baseName,
+    parentId: null,
+    type: 'shape',
+    kind,
+    size: init.size ?? defaultSize(kind),
+    params: init.params ?? {},
+    transform: {
+      position: roundVec(init.transform?.position ?? [0, 0, 0]),
+      rotation: roundVec(init.transform?.rotation ?? [0, 0, 0]),
+    },
+    color: init.color ?? defaultColor(kind),
+    hole: init.hole ?? false,
+    hidden: false,
+    locked: false,
+  }
+  d.rootOrder.push(id)
+  return { doc: d, id }
+}
+
+export type NodePatch = Partial<Omit<DocNode, 'id' | 'type' | 'parentId'>> & {
+  transform?: Partial<DocNode['transform']> | DocNode['transform']
+}
+
+function applyTransformPatch(cur: DocNode['transform'], patch: NodePatch['transform']): void {
+  if (!patch) return
+  if ('position' in patch && patch.position) cur.position = [...patch.position] as Vec3
+  if ('rotation' in patch && patch.rotation) cur.rotation = [...patch.rotation] as Vec3
+}
+
+// Shallow merge. patch.transform may be a full Transform or a partial
+// { position?, rotation? }; partials merge field-wise, full ones replace.
+export function updateNode(doc: Doc, id: string, patch: NodePatch): Doc {
+  const d = clone(doc)
+  const n = d.nodes[id]
+  if (!n) return d
+  const { transform, ...rest } = patch
+  Object.assign(n, rest)
+  applyTransformPatch(n.transform, transform)
+  return d
+}
+
+// Deletes nodes + all descendants; cleans up rootOrder and parents' children.
+export function deleteNodes(doc: Doc, ids: string[]): Doc {
+  const d = clone(doc)
+  const remove = new Set<string>()
+  for (const id of ids) {
+    const n = d.nodes[id]
+    if (!n) continue
+    const stack = [id]
+    while (stack.length) {
+      const cur = stack.pop() as string
+      if (remove.has(cur)) continue
+      const node = d.nodes[cur]
+      if (!node) continue
+      remove.add(cur)
+      if (node.type === 'group') stack.push(...node.children)
+    }
+  }
+  if (remove.size === 0) return d
+  for (const id of remove) delete d.nodes[id]
+  d.rootOrder = d.rootOrder.filter((id) => !remove.has(id))
+  for (const n of Object.values(d.nodes)) {
+    if (n.type === 'group') n.children = n.children.filter((cid) => !remove.has(cid))
+  }
+  return d
+}
+
+// Deep-copies the given nodes (groups include their whole subtree, remapped to
+// fresh ids). Copies are appended at the END of the same parent's order with
+// `offset` added to position. Returns the original ids mapped to new ids.
+export function duplicateNodes(
+  doc: Doc,
+  ids: string[],
+  offset: Vec3 = [0, 0, 0],
+): { doc: Doc; ids: Record<string, string> } {
+  const d = clone(doc)
+  const map: Record<string, string> = {}
+  const copyNode = (id: string, parentNewId: string | null): string => {
+    const src = d.nodes[id]
+    const freshId = newId('n')
+    map[id] = freshId
+    const copy = structuredClone(src) as DocNode
+    copy.id = freshId
+    copy.parentId = parentNewId
+    copy.transform.position = roundVec([
+      copy.transform.position[0] + offset[0],
+      copy.transform.position[1] + offset[1],
+      copy.transform.position[2] + offset[2],
+    ])
+    d.nodes[freshId] = copy
+    if (copy.type === 'group') {
+      copy.children = (src as GroupNode).children.map((cid) => copyNode(cid, freshId))
+    }
+    return freshId
+  }
+
+  // Append copies at the end of each parent's order (deterministic).
+  for (const id of ids) {
+    const src = d.nodes[id]
+    if (!src) continue
+    if (src.parentId === null) d.rootOrder.push(copyNode(id, null))
+    else {
+      const parent = d.nodes[src.parentId]
+      if (parent && parent.type === 'group') parent.children.push(copyNode(id, parent.id))
+    }
+  }
+  return { doc: d, ids: map }
+}
+
+// Groups nodes that share one parent. New group: color of first child, hole
+// false, name 'Group N', position = mean(x,y) + min(z) of children, rotation 0.
+// Children become relative (child.pos − group.pos). The group takes the slot of
+// the first child in the parent's order.
+export function groupNodes(doc: Doc, ids: string[]): { doc: Doc; id: string } {
+  const d = clone(doc)
+  const nodes = ids.map((id) => d.nodes[id])
+  if (nodes.some((n) => !n)) throw new Error('groupNodes: unknown node id')
+  const parentId = nodes[0].parentId
+  if (nodes.some((n) => n.parentId !== parentId)) {
+    throw new Error('groupNodes: ids must share the same parent')
+  }
+  const gid = newId('g')
+  let maxN = 0
+  for (const n of Object.values(d.nodes)) {
+    const m = n.name.match(/^Group (\d+)$/)
+    if (m) maxN = Math.max(maxN, parseInt(m[1], 10))
+  }
+  const group: GroupNode = {
+    id: gid,
+    name: `Group ${maxN + 1}`,
+    parentId,
+    type: 'group',
+    children: [],
+    transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+    color: nodes[0].color,
+    hole: false,
+    hidden: false,
+    locked: false,
+  }
+
+  // Group origin: average x,y; min z.
+  const n = nodes.length
+  let sx = 0
+  let sy = 0
+  let zMin = Infinity
+  for (const node of nodes) {
+    sx += node.transform.position[0]
+    sy += node.transform.position[1]
+    zMin = Math.min(zMin, node.transform.position[2])
+  }
+  group.transform.position = roundVec([sx / n, sy / n, zMin])
+  d.nodes[gid] = group
+
+  // Children: reparent and make relative to the group.
+  for (const node of nodes) {
+    const nodeRef = d.nodes[node.id]
+    nodeRef.parentId = gid
+    nodeRef.transform.position = roundVec([
+      node.transform.position[0] - group.transform.position[0],
+      node.transform.position[1] - group.transform.position[1],
+      node.transform.position[2] - group.transform.position[2],
+    ])
+    group.children.push(node.id)
+  }
+
+  // Insert the group at the first child's slot in the parent's order (after the
+  // children have been reparented, so they are no longer in the parent's list).
+  if (parentId === null) {
+    const idx = d.rootOrder.indexOf(nodes[0].id)
+    d.rootOrder.splice(idx === -1 ? d.rootOrder.length : idx, 1, gid)
+    for (const id of ids) {
+      if (id !== nodes[0].id) d.rootOrder = d.rootOrder.filter((r) => r !== id)
+    }
+  } else {
+    const parent = d.nodes[parentId]
+    if (!parent || parent.type !== 'group') throw new Error('groupNodes: parent is not a group')
+    const idx = parent.children.indexOf(nodes[0].id)
+    parent.children.splice(idx === -1 ? parent.children.length : idx, 1, gid)
+    for (const id of ids) {
+      if (id !== nodes[0].id) parent.children = parent.children.filter((c) => c !== id)
+    }
+  }
+  return { doc: d, id: gid }
+}
+
+// Euler (degrees, XYZ) → THREE.Quaternion.
+export function eulerToQuat(rotation: Vec3): THREE.Quaternion {
+  const e = new THREE.Euler(rotation[0] * DEG2RAD, rotation[1] * DEG2RAD, rotation[2] * DEG2RAD, 'XYZ')
+  return new THREE.Quaternion().setFromEuler(e)
+}
+
+// Quaternion → Euler (degrees, XYZ).
+export function quatToEuler(q: THREE.Quaternion): Vec3 {
+  const e = new THREE.Euler().setFromQuaternion(q, 'XYZ')
+  return roundVec([e.x / DEG2RAD, e.y / DEG2RAD, e.z / DEG2RAD])
+}
+
+// Inverse of groupNodes: children are re-inserted into the group's parent at
+// the group's index with world-baked transforms (position = groupPos + R·rel;
+// rotation = Euler(Q_group · Q_child)).
+export function ungroupNode(doc: Doc, id: string): Doc {
+  const d = clone(doc)
+  const group = d.nodes[id]
+  if (!group || group.type !== 'group') return d
+  const parentId = group.parentId
+  const R = eulerToQuat(group.transform.rotation)
+  const gp = group.transform.position
+
+  const newChildren: string[] = []
+  for (const cid of group.children) {
+    if (d.nodes[cid]) newChildren.push(cid)
+  }
+
+  // Splice children in at the group's index in the parent's order (before
+  // reparenting, so they are not yet in the parent's list).
+  if (parentId === null) {
+    const idx = d.rootOrder.indexOf(id)
+    d.rootOrder.splice(idx === -1 ? d.rootOrder.length : idx, 1, ...newChildren)
+  } else {
+    const parent = d.nodes[parentId]
+    if (parent && parent.type === 'group') {
+      const idx = parent.children.indexOf(id)
+      parent.children.splice(idx === -1 ? parent.children.length : idx, 1, ...newChildren)
+    }
+  }
+
+  // Bake the group transform into each child and reparent.
+  for (const cid of newChildren) {
+    const child = d.nodes[cid]
+    if (!child) continue
+    const v = new THREE.Vector3(...child.transform.position).applyQuaternion(R)
+    child.transform.position = roundVec([gp[0] + v.x, gp[1] + v.y, gp[2] + v.z])
+    const q = R.clone().multiply(eulerToQuat(child.transform.rotation))
+    child.transform.rotation = quatToEuler(q)
+    child.parentId = parentId
+  }
+  delete d.nodes[id]
+  return d
+}
+
+export function setHole(doc: Doc, ids: string[], hole: boolean): Doc {
+  const d = clone(doc)
+  for (const id of ids) {
+    const n = d.nodes[id]
+    if (n) n.hole = hole
+  }
+  return d
+}
+
+// Toggles params.mirrorX/Y/Z on shapes. For groups: recurse into children and
+// negate each direct child's relative position on the mirrored axis.
+export function mirrorNodes(doc: Doc, ids: string[], axis: 0 | 1 | 2): Doc {
+  const d = clone(doc)
+  const key = (['mirrorX', 'mirrorY', 'mirrorZ'] as const)[axis]
+  const walk = (id: string): void => {
+    const n = d.nodes[id]
+    if (!n) return
+    if (n.type === 'shape') {
+      const cur = (n as ShapeNode).params[key]
+      if (typeof cur === 'boolean') {
+        ;(n as ShapeNode).params[key] = !cur
+      } else {
+        ;(n as ShapeNode).params[key] = true
+      }
+      return
+    }
+    const g = n as GroupNode
+    for (const cid of g.children) {
+      const child = d.nodes[cid]
+      if (!child) continue
+      child.transform.position[axis] = -child.transform.position[axis]
+      walk(cid)
+    }
+  }
+  for (const id of ids) walk(id)
+  return d
+}
+
+interface BBox {
+  min: Vec3
+  max: Vec3
+}
+
+// Shifts each node on `axis` so its world bbox min/center/max lines up with the
+// combined bbox of all given nodes.
+export function alignNodes(
+  doc: Doc,
+  ids: string[],
+  axis: 0 | 1 | 2,
+  mode: 'min' | 'center' | 'max',
+  bboxes: Record<string, BBox>,
+): Doc {
+  const d = clone(doc)
+  let lo = Infinity
+  let hi = -Infinity
+  for (const id of ids) {
+    const b = bboxes[id]
+    if (!b || !d.nodes[id]) continue
+    lo = Math.min(lo, b.min[axis])
+    hi = Math.max(hi, b.max[axis])
+  }
+  if (!isFinite(lo) || !isFinite(hi)) return d
+  for (const id of ids) {
+    const n = d.nodes[id]
+    const b = bboxes[id]
+    if (!n || !b) continue
+    const cur =
+      mode === 'min' ? b.min[axis] : mode === 'max' ? b.max[axis] : (b.min[axis] + b.max[axis]) / 2
+    const target = mode === 'min' ? lo : mode === 'max' ? hi : (lo + hi) / 2
+    n.transform.position[axis] = round3(n.transform.position[axis] + (target - cur))
+  }
+  return d
+}
+
+// Shifts each node in z so its world bbox touches the workplane (min z = 0).
+export function dropToWorkplane(doc: Doc, ids: string[], bboxes: Record<string, BBox>): Doc {
+  const d = clone(doc)
+  for (const id of ids) {
+    const n = d.nodes[id]
+    const b = bboxes[id]
+    if (!n || !b) continue
+    n.transform.position[2] = round3(n.transform.position[2] - b.min[2])
+  }
+  return d
+}
+
+// Inserts clipboard copies with fresh ids at top level, offset from origin.
+export function pasteSubtree(doc: Doc, clip: Clipboard, offset: Vec3 = [0, 0, 0]): { doc: Doc; ids: string[] } {
+  const d = clone(doc)
+  const map: Record<string, string> = {}
+  for (const rid of clip.roots) {
+    const src = clip.nodes[rid]
+    if (!src) continue
+    const newIdRoot = newId('n')
+    map[rid] = newIdRoot
+    const copy = structuredClone(src) as DocNode
+    copy.id = newIdRoot
+    copy.parentId = null
+    copy.transform.position = roundVec([
+      copy.transform.position[0] + offset[0],
+      copy.transform.position[1] + offset[1],
+      copy.transform.position[2] + offset[2],
+    ])
+    d.nodes[newIdRoot] = copy
+    d.rootOrder.push(newIdRoot)
+    if (copy.type === 'group') {
+      copy.children = (src as GroupNode).children.map((cid) => {
+        const childSrc = clip.nodes[cid]
+        if (!childSrc) return cid
+        const newChild = newId('n')
+        map[cid] = newChild
+        const ccopy = structuredClone(childSrc) as DocNode
+        ccopy.id = newChild
+        ccopy.parentId = newIdRoot
+        d.nodes[newChild] = ccopy
+        return newChild
+      })
+      // Groups with deeper nesting: remap any child whose parentId was inside
+      // the copied subtree.
+      for (const cid of copy.children) {
+        const child = d.nodes[cid]
+        if (!child) continue
+        if (map[child.parentId ?? ''] && child.parentId !== newIdRoot) {
+          child.parentId = map[child.parentId]
+        }
+      }
+    }
+  }
+  return { doc: d, ids: clip.roots.map((r) => map[r]).filter(Boolean) }
+}

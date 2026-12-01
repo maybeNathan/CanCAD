@@ -122,7 +122,8 @@ export const useStore = create<StoreState>((set, get) => {
 
     updateNode: (id, patch) => {
       mutate((doc) => opUpdateNode(doc, id, patch))
-      set({ lastDuplicate: null })
+      // Moving/rotating the fresh copies keeps "duplicate and repeat" armed.
+      if (!get().lastDuplicate?.copyIds.includes(id)) set({ lastDuplicate: null })
     },
 
     updateNodes: (patches) => {
@@ -131,7 +132,8 @@ export const useStore = create<StoreState>((set, get) => {
         for (const [id, patch] of Object.entries(patches)) d = opUpdateNode(d, id, patch)
         return d
       })
-      set({ lastDuplicate: null })
+      const ld = get().lastDuplicate
+      if (!ld || !Object.keys(patches).every((id) => ld.copyIds.includes(id))) set({ lastDuplicate: null })
     },
 
     deleteSelected: () => {
@@ -155,9 +157,10 @@ export const useStore = create<StoreState>((set, get) => {
       ) {
         // Smart repeat: apply the same transform delta again.
         const { doc: d2, ids: map } = repeatDuplicate(doc, s.lastDuplicate.sourceIds, s.lastDuplicate.copyIds)
-        const newIds = ids.map((id) => map[id]).filter(Boolean)
+        // repeatDuplicate's map is keyed by SOURCE id
+        const newIds = s.lastDuplicate.sourceIds.map((id) => map[id]).filter(Boolean)
         applyDoc(d2)
-        set({ selection: newIds, lastDuplicate: { sourceIds: s.lastDuplicate.sourceIds, copyIds: newIds } })
+        set({ selection: newIds, lastDuplicate: { sourceIds: s.lastDuplicate.copyIds, copyIds: newIds } })
         return
       }
 

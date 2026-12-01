@@ -129,7 +129,15 @@ export default function Viewport() {
 
         // Synchronous render + immediate read of the drawing buffer.
         renderer.render(threeScene, cam)
-        const url = renderer.domElement.toDataURL('image/png')
+        // Downscale synchronously straight from the GL canvas (drawing a data-URL
+        // <img> before it has loaded gave blank thumbnails).
+        const tw = 256, th = 192
+        const c2 = document.createElement('canvas')
+        c2.width = tw; c2.height = th
+        const ctx = c2.getContext('2d')!
+        const k = Math.max(tw / W, th / H)
+        ctx.drawImage(renderer.domElement, (tw - W * k) / 2, (th - H * k) / 2, W * k, H * k)
+        const url = c2.toDataURL('image/png')
 
         // Restore everything.
         threeScene.background = prevBg

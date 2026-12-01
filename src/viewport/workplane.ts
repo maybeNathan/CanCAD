@@ -200,7 +200,16 @@ export function createWorkplane(scene: ViewportScene): ViewportWorkplane {
   }
 
   const xAxisFromCamera = (normal: THREE.Vector3): THREE.Vector3 => {
-    // Project the camera forward onto the plane so the grid "faces" the viewer.
+    // For axis-aligned faces, snap the local X axis to a world axis so the
+    // resulting Euler rotation is canonical (e.g. top face → identity, +X face
+    // → +90° about Y). Otherwise project the camera forward onto the plane.
+    const eps = 0.05
+    if (normal.z > 1 - eps) return v3([1, 0, 0])   // +Z top → X
+    if (normal.z < eps - 1) return v3([1, 0, 0])   // -Z bottom → X
+    if (normal.x > 1 - eps) return v3([0, 0, 1])   // +X right → Z (local X up)
+    if (normal.x < eps - 1) return v3([0, 0, 1])   // -X left → Z
+    if (normal.y > 1 - eps) return v3([1, 0, 0])   // +Y back → X
+    if (normal.y < eps - 1) return v3([1, 0, 0])   // -Y front → X
     const camDir = new THREE.Vector3()
     ;(scene.camera as THREE.Camera).getWorldDirection(camDir)
     let x = camDir.clone().addScaledVector(normal, -camDir.dot(normal))
@@ -301,6 +310,27 @@ export function createWorkplane(scene: ViewportScene): ViewportWorkplane {
   // Placement probe (used by e2e to verify plane math end-to-end).
   ;(window as any).__bf.debugWorkplanePlacement = (wx: number, wy: number, wz: number) =>
     placementFor([wx, wy, wz])
+  // Raycast probe: what mesh face (if any) is hit at canvas-relative (px, py)?
+  ;(window as any).__bf.debugRayAt = (px: number, py: number) => {
+    const rect = canvas.getBoundingClientRect()
+    const ndc = new THREE.Vector2(
+      ((px - rect.left) / rect.width) * 2 - 1,
+      -((py - rect.top) / rect.height) * 2 + 1,
+    )
+    raycaster.setFromCamera(ndc, scene.camera)
+    const hits = raycaster.intersectObjects(objectsRoot.children, false)
+    const out: unknown[] = []
+    for (const hit of hits.slice(0, 3)) {
+      const obj = hit.object as THREE.Mesh
+      out.push({
+        isMesh: !!obj.isMesh,
+        nodeId: (obj.userData as any)?.nodeId ?? null,
+        point: hit.point.toArray().map((v) => +v.toFixed(2)),
+        normal: hit.face ? hit.face.normal.clone().transformDirection(obj.matrixWorld).toArray().map((v) => +v.toFixed(3)) : null,
+      })
+    }
+    return out
+  }
 
   const dispose = (): void => {
     if (disposed) return
@@ -330,6 +360,7 @@ export function createWorkplane(scene: ViewportScene): ViewportWorkplane {
     delete (window as any).__bf.debugWorkplane
     delete (window as any).__bf.debugProjectBoxFace
     delete (window as any).__bf.debugWorkplanePlacement
+    delete (window as any).__bf.debugRayAt
   }
 
   applyVisibility()

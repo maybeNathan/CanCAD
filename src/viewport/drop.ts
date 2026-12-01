@@ -106,12 +106,21 @@ export function placeNewShape(kind: ShapeKind, scene: ViewportScene): string | n
     const frame = wp.getPlane()
     planeNormal = frame.normal
     planeXAxis = frame.xAxis
-    const p = new THREE.Vector3()
-    const hit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(...frame.normal), -new THREE.Vector3(...frame.normal).dot(new THREE.Vector3(...frame.origin))), p)
-    if (!hit) return null
-    const placed = wp.placementFor([p.x, p.y, p.z])
-    basePos = placed.position
-    baseRot = placed.rotation
+    const wpAny2 = wp as unknown as { getCustom?: () => unknown }
+    if (wpAny2?.getCustom && wpAny2.getCustom() !== null) {
+      // Custom face workplane: place at the face origin (where the user
+      // clicked) rather than at the view-center ray intersection.
+      const placed = wp.placementFor(frame.origin)
+      basePos = placed.position
+      baseRot = placed.rotation
+    } else {
+      const p = new THREE.Vector3()
+      const hit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(...frame.normal), -new THREE.Vector3(...frame.normal).dot(new THREE.Vector3(...frame.origin))), p)
+      if (!hit) return null
+      const placed = wp.placementFor([p.x, p.y, p.z])
+      basePos = placed.position
+      baseRot = placed.rotation
+    }
   } else {
     planeNormal = [0, 0, 1]
     planeXAxis = [1, 0, 0]
@@ -134,10 +143,18 @@ export function placeNewShape(kind: ShapeKind, scene: ViewportScene): string | n
 
   const overlapsAt = (pos: Vec3): boolean => overlapsAny(pos[0], pos[1], hw, hd)
 
+  // When placing on a CUSTOM face workplane, put the shape exactly where the
+  // center ray hits the plane (stacking on the face is intentional). Only apply
+  // the anti-overlap spiral on the default XY workplane.
+  const wpAny = wp as unknown as { getCustom?: () => unknown }
+  const isCustomPlane = !!(wpAny?.getCustom && wpAny.getCustom() !== null)
+
   let chosenPos: Vec3 = basePos
   let chosenRot: Vec3 = baseRot
-  if (!overlapsAt(basePos)) {
+  if (!isCustomPlane && !overlapsAt(basePos)) {
     // Default spot is clear.
+  } else if (isCustomPlane) {
+    // Custom plane: place exactly at basePos (no spiral).
   } else {
     let found = false
     for (let ring = 1; ring <= 4 && !found; ring++) {

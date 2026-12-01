@@ -661,3 +661,8 @@
 .bf-outliner::-webkit-scrollbar-thumb:hover {
   background: #a0a8b0;
 }
+
+/* Panel rows must never be squashed by the flex column: a tall Inspector (many params)
+   collapsed overflow:hidden rows like the Solid/Hole toggle to 0 px. Scroll instead. */
+.bf-panel > * { flex-shrink: 0; }
+.bf-panel { overflow-y: auto; }

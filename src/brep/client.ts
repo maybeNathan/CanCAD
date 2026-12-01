@@ -97,13 +97,26 @@ function ensureWorker(): Worker {
 }
 
 let workerReady: Promise<void> | null = null
+const REQUEST_TIMEOUT_MS = 20_000
 
 function request(recipe: Recipe, op: 'build' | 'edges'): Promise<OkReply> {
   if (!workerReady) ensureWorker()
   return workerReady!.then(() => {
     const id = `req-${nextId++}`
     return new Promise<OkReply>((resolve, reject) => {
-      pendingMap.set(id, { resolve, reject })
+      // OpenCascade can hang on degenerate fillets: kill & recycle the worker after a timeout.
+      const timer = setTimeout(() => {
+        if (!pendingMap.has(id)) return
+        worker?.terminate()
+        worker = null
+        workerReady = null
+        status = 'idle'
+        rejectAll(new Error('Fillet computation timed out — try a smaller radius or fewer edges'))
+      }, REQUEST_TIMEOUT_MS)
+      pendingMap.set(id, {
+        resolve: (v: OkReply) => { clearTimeout(timer); resolve(v) },
+        reject: (e: Error) => { clearTimeout(timer); reject(e) },
+      })
       worker!.postMessage({ op, id, recipe })
     })
   })

@@ -118,7 +118,9 @@ function buildLocal(node: DocNode, doc: Doc, wasm: any): any {
   if (node.type === 'shape') {
     const def = SHAPES[(node as ShapeNode).kind]
     if (!def) return emptyManifold(wasm)
-    return def.build(wasm, (node as ShapeNode).size, (node as ShapeNode).params, {
+    // Fill params missing from older/hand-written docs with the shape's defaults.
+    const params = { ...Object.fromEntries(def.params.map((p) => [p.key, p.default])), ...(node as ShapeNode).params }
+    return def.build(wasm, (node as ShapeNode).size, params, {
       assets: doc.assets,
     })
   }

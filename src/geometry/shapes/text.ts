@@ -34,13 +34,14 @@ export const def: ShapeDef = {
   ],
   build(wasm: any, size: [number, number, number], params: Record<string, ParamValue>, ctx: any) {
     const { Manifold, CrossSection } = wasm
-    const text = typeof params?.text === 'string' ? params.text : String(params?.text ?? '')
+    const text = params?.text === undefined ? 'TEXT' : String(params.text)
     const fontKey = FONT_OPTIONS.includes(String(params?.font)) ? String(params.font) : 'helvetiker_bold'
     const [w, d, h] = size
 
     // Empty string → tiny box so bbox logic never sees a degenerate extent.
     if (text.trim() === '') {
-      return applyMirror(fitToSize(Manifold.cube([0.01, 0.01, 0.01], true).translate([0, 0, 0.005]), size), params)
+      // Nothing to show (stretching a placeholder to full size made a solid slab).
+      return Manifold.cube([0, 0, 0])
     }
 
     if (!loader) loader = new FontLoader()

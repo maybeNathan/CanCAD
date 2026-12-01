@@ -19,8 +19,8 @@ export function build(): Doc {
 
   // Text on top
   doc = addShape(doc, {
-    kind: 'text', size: [40, 8, 1.5],
-    transform: { position: [0, 0, 3] },
+    kind: 'text', size: [34, 7, 1.5], params: { text: 'BOOLFORGE', font: 'helvetiker_bold' },
+    transform: { position: [-4, 0, 3] },
   }).doc
 
   // 4 mm hole near one end (x = 18, y = 0)

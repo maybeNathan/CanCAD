@@ -37,10 +37,13 @@ describe('text shape', () => {
     expect(vol).toBeLessThan(filled * 0.6)
   })
 
-  it("empty text returns a tiny non-empty placeholder", () => {
+  it("empty text renders nothing (a stretched placeholder used to show a solid slab)", () => {
     const m = textDef.build(wasm, [40, 12, 5], { text: '' })
-    expect(m.isEmpty()).toBe(false)
-    expect(m.volume()).toBeGreaterThan(0)
+    expect(m.isEmpty()).toBe(true)
+  })
+  it("missing text param falls back to the default 'TEXT'", () => {
+    const m = textDef.build(wasm, [40, 12, 5], {})
+    expect(m.decompose().length).toBe(4)
   })
 })
 

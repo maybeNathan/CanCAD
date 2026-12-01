@@ -119,3 +119,17 @@ describe('zip writer layout (local header was 29 bytes — missing compression m
     expect(v.getUint32(cd + 42, true)).toBe(0) // first local header offset
   })
 })
+
+describe('cylinder legacy bevel param (backward compat, never tested before)', () => {
+  it('bevel > 0 chamfers the rims: exact bbox, less volume', () => {
+    const plain = build('cylinder', [20, 20, 10], { filletTop: 0, filletBottom: 0 })
+    const bev = build('cylinder', [20, 20, 10], { filletTop: 0, filletBottom: 0, bevel: 2 })
+    const bb = bev.boundingBox()
+    expect(bb.max[0] - bb.min[0]).toBeCloseTo(20, 3)
+    expect(bb.max[2] - bb.min[2]).toBeCloseTo(10, 3)
+    expect(bb.min[2]).toBeCloseTo(0, 3)
+    expect(bev.volume()).toBeLessThan(plain.volume() * 0.98)
+    expect(bev.volume()).toBeGreaterThan(plain.volume() * 0.6)
+    plain.delete(); bev.delete()
+  })
+})

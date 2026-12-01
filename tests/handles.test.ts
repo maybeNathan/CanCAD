@@ -76,3 +76,47 @@ describe('snapValue', () => {
     expect(snapValue(10.4, 0, true)).toBe(10.4)
   })
 })
+
+import { groupResizeFactor, type GroupBox } from '../src/viewport/handles'
+
+describe('groupResizeFactor', () => {
+  const box: GroupBox = { min: [0, 0, 0], max: [20, 10, 5] } // W=20 D=10 H=5
+
+  it('scales X & Y about the opposite corner (gc11 → pivot at min corner)', () => {
+    const r = groupResizeFactor('gc11', box, { x: 30, y: 15, z: 0 }, 0, false)
+    expect(r.factor).toEqual([1.5, 1.5, 1])
+    expect(r.pivot).toEqual([0, 0, 0])
+  })
+
+  it('pivots at the opposite corner for gc00 (max corner fixed)', () => {
+    const r = groupResizeFactor('gc00', box, { x: -10, y: -5, z: 0 }, 0, false)
+    expect(r.factor).toEqual([1.5, 1.5, 1])
+    expect(r.pivot).toEqual([20, 10, 0])
+  })
+
+  it('height handle scales Z about the base center', () => {
+    const r = groupResizeFactor('gh', box, { x: 10, y: 5, z: 10 }, 0, false)
+    expect(r.factor).toEqual([1, 1, 2])
+    expect(r.pivot).toEqual([10, 5, 0])
+  })
+
+  it('snaps sizes to the grid step', () => {
+    // Drag gc11 to (30.4, 10.3): raw W=30.4 → snap 30, D=10.3 → snap 10.
+    const r = groupResizeFactor('gc11', box, { x: 30.4, y: 10.3, z: 0 }, 1, false)
+    expect(r.factor[0]).toBeCloseTo(30 / 20, 9)
+    expect(r.factor[1]).toBeCloseTo(10 / 10, 9)
+  })
+
+  it('Shift makes the corner scale uniform across X, Y and Z', () => {
+    const r = groupResizeFactor('gc10', box, { x: 40, y: 20, z: 0 }, 0, true)
+    // gc10 drags the +X corner → pivot at opposite corner (0, 10).
+    // fx = |40−0|/20 = 2, fy = |20−10|/10 = 1 → uniform f = 1.5.
+    expect(r.factor).toEqual([1.5, 1.5, 1.5])
+    expect(r.pivot).toEqual([0, 10, 0])
+  })
+
+  it('height uniform applies the Z factor to all axes', () => {
+    const r = groupResizeFactor('gh', box, { x: 0, y: 0, z: 7.5 }, 0, true)
+    expect(r.factor).toEqual([1.5, 1.5, 1.5])
+  })
+})

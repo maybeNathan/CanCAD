@@ -10,11 +10,12 @@
 // (depthTest false, high renderOrder), and hit-tested by screen distance before
 // mesh picking (registered on pointerdown with capture=true).
 import * as THREE from 'three'
-import { useStore } from '../model/store'
-import { eulerToQuat, quatToEuler } from '../model/ops'
+import { useStore, getState } from '../model/store'
+import { eulerToQuat, quatToEuler, scaleNodes } from '../model/ops'
 import { rotateAboutCenter } from './pivot'
+import { worldBBox, evaluateWorld } from '../geometry/evaluate'
 import { THEME, type ViewportScene } from './scene'
-import type { Vec3 } from '../model/types'
+import type { Doc, Vec3 } from '../model/types'
 
 const DEG2RAD = Math.PI / 180
 const MIN_SIZE = 0.1 // mm
@@ -74,6 +75,106 @@ export function snapValue(v: number, step: number, enabled: boolean): number {
   return Math.round(v / step) * step
 }
 
+export interface GroupBox {
+  min: [number, number, number]
+  max: [number, number, number]
+}
+
+export type GroupHandleKind = 'gc00' | 'gc10' | 'gc11' | 'gc01' | 'gh'
+
+/**
+ * Group / multi-selection resize: compute the scale factor (per axis) and the
+ * world-space pivot (the opposite corner / base center that stays fixed) for
+ * dragging a corner or the height handle of an axis-aligned bbox.
+ *
+ * `cursor` is the dragged point in world XY (corners) or world Z (height).
+ * Sizes are clamped to MIN_SIZE and may be snapped to `step` (0 = no snap).
+ * Corner handles scale X & Y about the opposite bottom corner; the height
+ * handle scales Z about the bbox base center. `uniform` (Shift) forces one
+ * factor across all three axes (corner: mean of X/Y; height: current factor).
+ */
+export function groupResizeFactor(
+  kind: GroupHandleKind,
+  box: GroupBox,
+  cursor: { x: number; y: number; z: number },
+  step: number,
+  uniform: boolean,
+): { factor: Vec3; pivot: Vec3 } {
+  const [minX, minY, minZ] = box.min
+  const [maxX, maxY, maxZ] = box.max
+  const w = Math.max(MIN_SIZE, maxX - minX)
+  const d = Math.max(MIN_SIZE, maxY - minY)
+  const h = Math.max(MIN_SIZE, maxZ - minZ)
+  const snap = (v: number): number => (step > 0 ? Math.max(MIN_SIZE, snapValue(v, step, true)) : Math.max(MIN_SIZE, v))
+
+  if (kind === 'gh') {
+    const nh = snap(cursor.z - minZ)
+    const f = nh / h
+    return {
+      factor: uniform ? [f, f, f] : [1, 1, f],
+      pivot: [(minX + maxX) / 2, (minY + maxY) / 2, minZ],
+    }
+  }
+
+  // Corner: the dragged corner is at (sx, sy); the OPPOSITE corner is the pivot.
+  const sx = kind === 'gc10' || kind === 'gc11' ? 1 : -1
+  const sy = kind === 'gc01' || kind === 'gc11' ? 1 : -1
+  // Dragging the +X corner fixes the -X corner (and vice versa).
+  const px = sx > 0 ? minX : maxX
+  const py = sy > 0 ? minY : maxY
+  const nw = snap(Math.abs(cursor.x - px))
+  const nd = snap(Math.abs(cursor.y - py))
+  let fx = nw / w
+  let fy = nd / d
+  let fz = 1
+  if (uniform) {
+    const f = (fx + fy) / 2
+    fx = fy = fz = f
+  }
+  return { factor: [fx, fy, fz], pivot: [px, py, minZ] }
+}
+
+/**
+ * Axis-aligned world bbox over the given node ids. For a single GroupNode the
+ * group's evaluated geometry is used directly; otherwise every selected node is
+ * evaluated (and unioned) to get the combined footprint.
+ */
+export function groupWorldBBox(doc: Doc, ids: string[]): GroupBox | null {
+  const wasm = (window as any).__bfGetWasm?.()
+  try {
+    if (ids.length === 1) {
+      const node = doc.nodes[ids[0]]
+      if (!node) return null
+      if (node.type === 'group') {
+        const m = evaluateWorld(doc, ids[0])
+        if (!m || m.isEmpty()) return null
+        const bb = m.boundingBox()
+        return { min: [bb.min[0], bb.min[1], bb.min[2]], max: [bb.max[0], bb.max[1], bb.max[2]] }
+      }
+      return worldBBox(doc, ids[0]) as GroupBox
+    }
+    const list: any[] = []
+    for (const id of ids) {
+      const node = doc.nodes[id]
+      if (!node || node.hidden) continue
+      const m = evaluateWorld(doc, id)
+      if (m && !m.isEmpty()) list.push(m)
+    }
+    if (list.length === 0) return null
+    let union: any = list[0]
+    if (list.length > 1) {
+      union = wasm.ManifoldUnion(list)
+      for (const m of list) m.delete()
+    }
+    const bb = union.boundingBox()
+    union.delete()
+    return { min: [bb.min[0], bb.min[1], bb.min[2]], max: [bb.max[0], bb.max[1], bb.max[2]] }
+  } catch (err) {
+    console.error('groupWorldBBox failed', err)
+    return null
+  }
+}
+
 // ---------- Handle kinds ----------
 
 export type HandleKind =
@@ -82,6 +183,9 @@ export type HandleKind =
   | 'h' // height
   | 'lift' // lift cone
   | 'rz' | 'rx' | 'ry' // rotation arcs
+  // Group / multi-selection handles (world-axis-aligned bbox):
+  | 'gc00' | 'gc10' | 'gc11' | 'gc01' // combined bbox bottom corners (X & Y scale)
+  | 'gh' // combined bbox height (Z scale)
 
 interface HandleDef {
   kind: HandleKind
@@ -126,10 +230,13 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
 
   const state = {
     nodeId: '' as string,
+    mode: '' as '' | 'single' | 'group',
     kind: '' as string,
     started: false,
     hoverKind: '' as string,
     base: null as DragBase | null,
+    groupBox: null as GroupBox | null,
+    startDoc: null as Doc | null,
     handles: [] as HandleDef[],
     meshes: [] as THREE.Object3D[],
     meshByKind: new Map<string, THREE.Object3D>(),
@@ -303,6 +410,21 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     mk('rx', [w / 2 + 0.8, 0, h * 0.5], HANDLE_GEO, ARC_COLORS.rx)
     mk('ry', [0, d / 2 + 0.8, h * 0.5], HANDLE_GEO, ARC_COLORS.ry)
 
+    if (state.mode === 'group' && state.groupBox) {
+      // Group / multi-selection: handles live in WORLD space on the combined
+      // axis-aligned bbox. Only corner + height handles are shown — rotation
+      // and lift apply to a single node's local frame and have no equivalent
+      // for a multi-node selection.
+      const gb = state.groupBox
+      const gx0 = gb.min[0], gy0 = gb.min[1], gz0 = gb.min[2]
+      const gx1 = gb.max[0], gy1 = gb.max[1], gz1 = gb.max[2]
+      mk('gc00', [gx0, gy0, gz0])
+      mk('gc10', [gx1, gy0, gz0])
+      mk('gc11', [gx1, gy1, gz0])
+      mk('gc01', [gx0, gy1, gz0])
+      mk('gh', [(gx0 + gx1) / 2, (gy0 + gy1) / 2, gz1])
+    }
+
     // Thin vertical line from the top face up to the height handle.
     const line = new THREE.Line(
       LINE_GEO,
@@ -321,10 +443,10 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
 
   const layout = (): void => {
     if (state.nodeId === '' || state.meshes.length === 0) return
-    const s = getShape()
-    if (!s) return
-    const q = state.base?.quat ?? eulerToQuat(s.rotation)
-    const p = state.base?.position ?? s.position
+    const s = state.mode === 'group' ? null : getShape()
+    if (!s && state.mode !== 'group') return
+    const q = s ? (state.base?.quat ?? eulerToQuat(s.rotation)) : new THREE.Quaternion()
+    const p = s ? (state.base?.position ?? s.position) : [0, 0, 0]
 
     const rect = canvas.getBoundingClientRect()
     if (rect.height < 2) return
@@ -345,10 +467,11 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     state.meshByKind.clear()
     for (const mesh of state.meshes) {
       const hd = mesh.userData.handle as { kind: HandleKind; local: THREE.Vector3 }
-      const world = new THREE.Vector3(hd.local.x, hd.local.y, hd.local.z).applyQuaternion(q)
-      world.x += p[0]
-      world.y += p[1]
-      world.z += p[2]
+      // Group handles are already in world space; single-shape handles are
+      // transformed from the node's local frame (rotation + position).
+      const world = state.mode === 'group'
+        ? new THREE.Vector3(hd.local.x, hd.local.y, hd.local.z)
+        : new THREE.Vector3(hd.local.x, hd.local.y, hd.local.z).applyQuaternion(q).add(new THREE.Vector3(p[0], p[1], p[2]))
       mesh.position.copy(world)
       mesh.scale.setScalar(scale)
       state.meshByKind.set(hd.kind, mesh)
@@ -371,7 +494,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     }
 
     // Vertical line from top center to the height handle.
-    if (state.line) {
+    if (state.line && s) {
       const size = state.base?.size ?? s.size
       const lineStart = new THREE.Vector3(0, 0, size[2]).applyQuaternion(q)
       lineStart.x += p[0]; lineStart.y += p[1]; lineStart.z += p[2]
@@ -415,6 +538,16 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
   // ---------- Hover ----------
 
   const showHoverLabel = (kind: HandleKind, sx: number, sy: number): void => {
+    if (state.mode === 'group' && state.groupBox) {
+      const gb = state.groupBox
+      const w = gb.max[0] - gb.min[0]
+      const d = gb.max[1] - gb.min[1]
+      const h = gb.max[2] - gb.min[2]
+      const text = kind === 'gh' ? `H ${fmt(h)}` : `W ${fmt(w)} · D ${fmt(d)}`
+      showLabelAtScreen(labelHover, sx + LABEL_OFFSET_PX, sy - LABEL_OFFSET_PX, text)
+      labelHover.style.pointerEvents = 'auto'
+      return
+    }
     const s = getShape()
     if (!s) return
     const [w, d, h] = s.size
@@ -474,6 +607,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
   const meshBaseColor = (kind: string): number => {
     if (kind === 'lift') return 0x222222
     if (kind === 'rz' || kind === 'rx' || kind === 'ry') return ARC_COLORS[kind] ?? 0xffffff
+    if (kind.startsWith('gc') || kind === 'gh') return new THREE.Color(THEME.selection).getHex()
     return 0xffffff
   }
 
@@ -545,15 +679,53 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     return a.applyQuaternion(base.quat).normalize()
   }
 
+  // ---------- Group / multi-selection drag (live scaleSelected) ----------
+
+  const updateGroupDrag = (e: PointerEvent): void => {
+    if (state.mode !== 'group' || !state.groupBox || !state.startDoc) return
+    const kind = state.kind
+    if (kind === 'gh' || kind.startsWith('gc')) {
+      const cursor = kind === 'gh'
+        ? rayToPlanePoint(e, new THREE.Vector3(state.groupBox.min[0], state.groupBox.min[1], state.groupBox.min[2]), new THREE.Vector3(0, 0, 1))
+        : rayToPlanePoint(e, new THREE.Vector3(0, 0, state.groupBox.min[2]), new THREE.Vector3(0, 0, 1))
+      if (!cursor) return
+      const settings = useStore.getState().doc.settings
+      const step = settings.snapEnabled ? settings.gridStep : 0
+      const { factor, pivot } = groupResizeFactor(kind as GroupHandleKind, state.groupBox, { x: cursor.x, y: cursor.y, z: cursor.z }, step, e.shiftKey)
+      // Live update: restore the drag-start snapshot (interacting is true, so
+      // this pushes no history) and apply the cumulative scale factor about
+      // the fixed pivot.
+      useStore.setState({ doc: state.startDoc })
+      useStore.getState().scaleSelected(factor, pivot)
+      const gb = state.groupBox
+      const liveW = (gb.max[0] - gb.min[0]) * factor[0]
+      const liveD = (gb.max[1] - gb.min[1]) * factor[1]
+      const liveH = (gb.max[2] - gb.min[2]) * factor[2]
+      liveLabels(e.clientX - canvas.getBoundingClientRect().left, e.clientY - canvas.getBoundingClientRect().top, liveW, liveD, liveH, kind === 'gh')
+      layout()
+      scene.requestRender()
+    }
+  }
+
   // ---------- Drag start / move / end ----------
 
   const startDrag = (kind: HandleKind, e: PointerEvent): void => {
-    const base = captureBase()
-    if (!base) return
-    state.base = base
     state.kind = kind
     state.started = true
     hideAllLabels()
+
+    if (state.mode === 'group') {
+      if (kind === 'gh' || kind.startsWith('gc')) {
+        state.startDoc = useStore.getState().doc
+        useStore.getState().beginInteraction()
+        controls.enabled = false
+      }
+      return
+    }
+
+    const base = captureBase()
+    if (!base) return
+    state.base = base
 
     if (kind === 'rz' || kind === 'rx' || kind === 'ry') {
       const axisWorld = rotationAxisWorld(kind, base)
@@ -588,6 +760,10 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
   }
 
   const updateDrag = (e: PointerEvent): void => {
+    if (state.mode === 'group') {
+      updateGroupDrag(e)
+      return
+    }
     const base = state.base
     if (!base || !state.started) return
     const kind = state.kind
@@ -736,9 +912,11 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
 
   const endDrag = (): void => {
     if (!state.started) return
+    const wasGroup = state.mode === 'group'
     state.started = false
     state.kind = ''
     state.base = null
+    state.startDoc = null
     hideAllLabels()
     if (state.hoverKind) {
       setMeshColor(state.hoverKind as HandleKind, meshBaseColor(state.hoverKind))
@@ -746,6 +924,9 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     }
     useStore.getState().endInteraction()
     controls.enabled = true
+    // The doc may have changed mid-drag (scaleSelected); refresh the group
+    // bbox so the handles sit on the new geometry.
+    if (wasGroup) applySelection()
   }
 
   // ---------- Events ----------
@@ -785,24 +966,52 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     const state0 = useStore.getState()
     const sel = state0.selection
     let target = ''
+    let mode: '' | 'single' | 'group' = ''
     if (sel.length === 1) {
       const node = state0.doc.nodes[sel[0]]
-      // Only ShapeNodes get resize handles.
-      // TODO: group resize handles for a single selected GroupNode.
-      if (node && node.type === 'shape' && !node.locked) target = node.id
+      if (node && !node.locked) {
+        if (node.type === 'shape') {
+          target = node.id
+          mode = 'single'
+        } else if (node.type === 'group') {
+          target = node.id
+          mode = 'group'
+        }
+      }
+    } else if (sel.length >= 2) {
+      // Multi-selection: combined bbox handles.
+      target = sel.join(',')
+      mode = 'group'
     }
-    if (target === state.nodeId) {
-      // Same node (doc may have updated mid-drag): refresh geometry only if
-      // not actively dragging — dragging owns the base transform.
+    if (target === state.nodeId && mode === state.mode) {
+      // Same target (doc may have updated mid-drag): refresh geometry only if
+      // not actively dragging — dragging owns the base transform / bbox.
       if (target && !state.started) rebuild()
       layout()
       return
     }
     state.nodeId = target
+    state.mode = mode
     state.base = null
+    state.startDoc = null
     state.started = false
     state.hoverKind = ''
+    state.groupBox = null
     hideAllLabels()
+    if (target && mode === 'group') {
+      // Compute the combined world bbox (for a single GroupNode this is its
+      // evaluated geometry; for multi-select it is the union of all nodes).
+      const ids = target.split(',')
+      state.groupBox = groupWorldBBox(state0.doc, ids)
+      if (!state.groupBox) {
+        // Empty geometry (e.g. group of only holes): no handles.
+        state.nodeId = ''
+        state.mode = ''
+        clearHandles()
+        scene.requestRender()
+        return
+      }
+    }
     if (target) rebuild()
     else clearHandles()
     scene.requestRender()

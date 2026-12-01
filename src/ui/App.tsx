@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useStore, getState } from '../model/store'
 import type { ShapeKind } from '../model/types'
-import { initKernel } from '../geometry/kernel'
+import { initKernel, getWasm } from '../geometry/kernel'
 import { SHAPES } from '../geometry/shapes'
 import Viewport from '../viewport/Viewport'
 import Toolbar from './panels/Toolbar'
@@ -22,6 +22,7 @@ import { newDesignId, setCurrentDesignId } from '../io/designId'
 ;(window as any).__bf = {
   store: useStore,
   getState,
+  getWasm,
   // Bound lazily by Viewport on mount (scene not available at module load).
   setView: (v: string) => (window as any).__bfViewportSetView?.(v),
   SHAPES,

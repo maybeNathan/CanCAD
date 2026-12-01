@@ -37,9 +37,12 @@ export const def: ShapeDef = {
       spheres.push(Manifold.sphere(wireR, 8).translate([x, y, z]))
     }
 
-    const m = Manifold.hull(spheres)
-
-    // Clean up intermediate spheres.
+    // Hull each consecutive PAIR (a short wire segment), then union the segments.
+    // (Hulling all spheres at once would give one convex blob.)
+    const segs: any[] = []
+    for (let i = 0; i < spheres.length - 1; i++) segs.push(Manifold.hull([spheres[i], spheres[i + 1]]))
+    const m = Manifold.union(segs)
+    for (const s of segs) s.delete()
     for (const s of spheres) s.delete()
 
     return applyMirror(fitToSize(m, size), params)

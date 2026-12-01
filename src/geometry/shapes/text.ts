@@ -1,6 +1,6 @@
 import type { ShapeDef, ParamValue } from '../../model/types'
 import { fitToSize, applyMirror } from '../kernel'
-import { center2, bounds2, type Point2 } from './_helpers'
+import { bounds2, type Point2 } from './_helpers'
 import { FontLoader } from 'three/examples/jsm/loaders/FontLoader.js'
 
 // Typeface JSON is imported statically (Vite bundles it as a JS module).
@@ -50,8 +50,10 @@ export const def: ShapeDef = {
     const sections: any[] = []
     for (const shape of glyphs) {
       // extractPoints returns { shape: Vector2[], holes: Vector2[][] }.
-      const contours: Point2[][] = [center2(shape.extractPoints(6).shape.map((p: any) => [p.x, p.y] as Point2))]
-      for (const hole of shape.extractPoints(6).holes) contours.push(center2(hole.map((p: any) => [p.x, p.y] as Point2)))
+      // Keep glyph coordinates as laid out by the font (fitToSize recenters the whole string).
+      const pts = shape.extractPoints(6)
+      const contours: Point2[][] = [pts.shape.map((p: any) => [p.x, p.y] as Point2)]
+      for (const hole of pts.holes) contours.push(hole.map((p: any) => [p.x, p.y] as Point2))
       sections.push(new CrossSection(contours, 'EvenOdd'))
     }
 

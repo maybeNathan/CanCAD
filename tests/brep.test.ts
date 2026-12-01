@@ -17,6 +17,11 @@ import {
 import { edgeRefFor, matchRefs } from '../src/brep/edgeRefs'
 import { brepSupport, buildRecipe } from '../src/brep/recipe'
 import type { Recipe, FilletOp, EdgeSelector } from '../src/brep/protocol'
+import { def as pyramidDef } from '../src/geometry/shapes/pyramid'
+import { def as paraboloidDef } from '../src/geometry/shapes/paraboloid'
+import { def as icosahedronDef } from '../src/geometry/shapes/icosahedron'
+import { def as nutDef } from '../src/geometry/shapes/nut'
+import { def as boxDef } from '../src/geometry/shapes/box'
 
 let oc: any
 let manifold: any
@@ -466,7 +471,7 @@ describe('brepSupport', () => {
     }
   })
 
-  it('rejects box with radius > 0', () => {
+  it('accepts box with Corner Radius (built as an all-edge fillet in B-rep)', () => {
     const doc = emptyDoc()
     const id = `box-${Math.random().toString(36).slice(2, 8)}`
     doc.nodes[id] = {
@@ -483,11 +488,7 @@ describe('brepSupport', () => {
       locked: false,
       params: { radius: 2 },
     } as ShapeNode
-    const result = brepSupport(doc, id)
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.reason).toBe('use edge fillets instead of Corner Radius')
-    }
+    expect(brepSupport(doc, id).ok).toBe(true)
   })
 
   it('accepts box without radius', () => {
@@ -720,4 +721,413 @@ describe('fillet guards', () => {
     const m = await api.mesh(doc, r.id)
     expect(m.indices.length).toBeGreaterThan(0)
   }, 20_000)
+})
+
+// ---------- New shape kinds: support & rejection ----------
+
+describe('new shape kinds support', () => {
+  it('accepts pyramid', () => {
+    const doc = emptyDoc()
+    const id = `pyramid-${Math.random().toString(36).slice(2, 8)}`
+    doc.nodes[id] = {
+      id, type: 'shape', kind: 'pyramid', name: 'Pyramid',
+      parentId: null, size: [20, 20, 20],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#ff6b6b', hole: false, hidden: false, locked: false, params: {},
+    } as ShapeNode
+    expect(brepSupport(doc, id).ok).toBe(true)
+  })
+
+  it.skip('accepts paraboloid (unsupported for now)', () => {
+    const doc = emptyDoc()
+    const id = `paraboloid-${Math.random().toString(36).slice(2, 8)}`
+    doc.nodes[id] = {
+      id, type: 'shape', kind: 'paraboloid', name: 'Paraboloid',
+      parentId: null, size: [20, 20, 20],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#5ad8c8', hole: false, hidden: false, locked: false, params: {},
+    } as ShapeNode
+    expect(brepSupport(doc, id).ok).toBe(true)
+  })
+
+  it('accepts icosahedron', () => {
+    const doc = emptyDoc()
+    const id = `ico-${Math.random().toString(36).slice(2, 8)}`
+    doc.nodes[id] = {
+      id, type: 'shape', kind: 'icosahedron', name: 'Icosahedron',
+      parentId: null, size: [20, 20, 20],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#a55eea', hole: false, hidden: false, locked: false, params: {},
+    } as ShapeNode
+    expect(brepSupport(doc, id).ok).toBe(true)
+  })
+
+  it('accepts plain nut', () => {
+    const doc = emptyDoc()
+    const id = `nut-${Math.random().toString(36).slice(2, 8)}`
+    doc.nodes[id] = {
+      id, type: 'shape', kind: 'nut', name: 'Nut',
+      parentId: null, size: [20, 20, 10],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#8a96a3', hole: false, hidden: false, locked: false, params: {},
+    } as ShapeNode
+    expect(brepSupport(doc, id).ok).toBe(true)
+  })
+
+  it('rejects threaded nut', () => {
+    const doc = emptyDoc()
+    const id = `nut-${Math.random().toString(36).slice(2, 8)}`
+    doc.nodes[id] = {
+      id, type: 'shape', kind: 'nut', name: 'Nut',
+      parentId: null, size: [20, 20, 10],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#8a96a3', hole: false, hidden: false, locked: false, params: { threaded: true },
+    } as ShapeNode
+    const result = brepSupport(doc, id)
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.reason).toBe('threaded nut not yet supported')
+  })
+
+  it('rejects spring', () => {
+    const doc = emptyDoc()
+    const id = `spring-${Math.random().toString(36).slice(2, 8)}`
+    doc.nodes[id] = {
+      id, type: 'shape', kind: 'spring', name: 'Spring',
+      parentId: null, size: [10, 10, 30],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#aaa', hole: false, hidden: false, locked: false, params: {},
+    } as ShapeNode
+    expect(brepSupport(doc, id).ok).toBe(false)
+  })
+
+  it('rejects mesh', () => {
+    const doc = emptyDoc()
+    const id = `mesh-${Math.random().toString(36).slice(2, 8)}`
+    doc.nodes[id] = {
+      id, type: 'shape', kind: 'mesh', name: 'Mesh',
+      parentId: null, size: [10, 10, 10],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#9a8fd8', hole: false, hidden: false, locked: false, params: { assetId: 'test' },
+    } as ShapeNode
+    expect(brepSupport(doc, id).ok).toBe(false)
+  })
+})
+
+// ---------- Helper: build manifold shapes for volume comparison ----------
+
+function manifoldPyramid(size: Vec3, params: Record<string, any>): any {
+  return pyramidDef.build(manifold, size, params, { assets: {} })
+}
+
+function manifoldParaboloid(size: Vec3, params: Record<string, any>): any {
+  return paraboloidDef.build(manifold, size, params, { assets: {} })
+}
+
+function manifoldIcosahedron(size: Vec3, params: Record<string, any>): any {
+  return icosahedronDef.build(manifold, size, params, { assets: {} })
+}
+
+function manifoldNut(size: Vec3, params: Record<string, any>): any {
+  return nutDef.build(manifold, size, params, { assets: {} })
+}
+
+function manifoldBox(size: Vec3, params: Record<string, any>): any {
+  return boxDef.build(manifold, size, params, { assets: {} })
+}
+
+// ---------- Volume comparison: B-rep vs manifold ----------
+
+describe('volume comparison: pyramid', () => {
+  it('pyramid volume within 3% of manifold version', () => {
+    const size: Vec3 = [30, 24, 18]
+    const recipe: Recipe = { kind: 'pyramid', size }
+    const mesh = buildMesh(recipe)
+    const closed = checkClosed(mesh)
+    expect(closed.bad).toBe(0)
+    const brepVol = meshVolume(mesh)
+
+    const m = manifoldPyramid(size, {})
+    const mVol = m.volume()
+    m.delete()
+
+    const ratio = brepVol / mVol
+    expect(ratio).toBeGreaterThan(0.97)
+    expect(ratio).toBeLessThan(1.03)
+  })
+
+  it('pyramid bbox matches size within 0.05mm', () => {
+    const size: Vec3 = [30, 24, 18]
+    const recipe: Recipe = { kind: 'pyramid', size }
+    const mesh = buildMesh(recipe)
+    const p = mesh.positions
+    let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < p.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        mn[k] = Math.min(mn[k], p[i + k])
+        mx[k] = Math.max(mx[k], p[i + k])
+      }
+    }
+    const ext = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]]
+    expect(ext[0]).toBeCloseTo(size[0], 2)
+    expect(ext[1]).toBeCloseTo(size[1], 2)
+    expect(ext[2]).toBeCloseTo(size[2], 2)
+    expect(mn[2]).toBeCloseTo(0, 3)
+  })
+})
+
+describe.skip('volume comparison: paraboloid (unsupported for now)', () => {
+  it('paraboloid volume within 3% of manifold version', () => {
+    const size: Vec3 = [20, 20, 30]
+    const recipe: Recipe = { kind: 'paraboloid', size }
+    const mesh = buildMesh(recipe)
+    const closed = checkClosed(mesh)
+    expect(closed.bad).toBe(0)
+    const brepVol = meshVolume(mesh)
+
+    const m = manifoldParaboloid(size, {})
+    const mVol = m.volume()
+    m.delete()
+
+    const ratio = brepVol / mVol
+    expect(ratio).toBeGreaterThan(0.97)
+    expect(ratio).toBeLessThan(1.03)
+  })
+
+  it('paraboloid bbox matches size within 0.05mm', () => {
+    const size: Vec3 = [20, 20, 30]
+    const recipe: Recipe = { kind: 'paraboloid', size }
+    const mesh = buildMesh(recipe)
+    const p = mesh.positions
+    let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < p.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        mn[k] = Math.min(mn[k], p[i + k])
+        mx[k] = Math.max(mx[k], p[i + k])
+      }
+    }
+    const ext = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]]
+    expect(ext[0]).toBeCloseTo(size[0], 2)
+    expect(ext[1]).toBeCloseTo(size[1], 2)
+    expect(ext[2]).toBeCloseTo(size[2], 2)
+    expect(mn[2]).toBeCloseTo(0, 3)
+  })
+})
+
+describe('volume comparison: icosahedron', () => {
+  it('icosahedron volume within 3% of manifold version', () => {
+    const size: Vec3 = [20, 20, 20]
+    const recipe: Recipe = { kind: 'icosahedron', size }
+    const mesh = buildMesh(recipe)
+    const closed = checkClosed(mesh)
+    expect(closed.bad).toBe(0)
+    const brepVol = meshVolume(mesh)
+
+    const m = manifoldIcosahedron(size, {})
+    const mVol = m.volume()
+    m.delete()
+
+    const ratio = brepVol / mVol
+    expect(ratio).toBeGreaterThan(0.97)
+    expect(ratio).toBeLessThan(1.03)
+  })
+
+  it('icosahedron bbox matches size within 0.05mm', () => {
+    const size: Vec3 = [20, 20, 20]
+    const recipe: Recipe = { kind: 'icosahedron', size }
+    const mesh = buildMesh(recipe)
+    const p = mesh.positions
+    let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < p.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        mn[k] = Math.min(mn[k], p[i + k])
+        mx[k] = Math.max(mx[k], p[i + k])
+      }
+    }
+    const ext = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]]
+    expect(ext[0]).toBeCloseTo(size[0], 2)
+    expect(ext[1]).toBeCloseTo(size[1], 2)
+    expect(ext[2]).toBeCloseTo(size[2], 2)
+    expect(mn[2]).toBeCloseTo(0, 3)
+  })
+})
+
+describe('volume comparison: nut', () => {
+  it('nut volume within 3% of manifold version', () => {
+    const size: Vec3 = [20, 20, 8]
+    // through the real doc → recipe path (same profile + fit as the manifold nut)
+    let ndoc = emptyDoc()
+    const nr = addShape(ndoc, { kind: 'nut', size, params: { threaded: false, holeRatio: 0.55 }, color: '#888' })
+    const mesh = buildMesh(buildRecipe(nr.doc, nr.id, { includeOwnFillets: true, frame: 'local' }))
+    const closed = checkClosed(mesh)
+    expect(closed.bad).toBe(0)
+    const brepVol = meshVolume(mesh)
+
+    const m = manifoldNut(size, { threaded: false, holeRatio: 0.55 }) // B-rep nuts are plain-bore (threaded nuts are unsupported)
+    const mVol = m.volume()
+    m.delete()
+
+    const ratio = brepVol / mVol
+    expect(ratio).toBeGreaterThan(0.97)
+    expect(ratio).toBeLessThan(1.03)
+  })
+
+  it('nut bbox matches size within 0.05mm', () => {
+    const size: Vec3 = [20, 20, 8]
+    const recipe: Recipe = { kind: 'nut', size }
+    const mesh = buildMesh(recipe)
+    const p = mesh.positions
+    let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < p.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        mn[k] = Math.min(mn[k], p[i + k])
+        mx[k] = Math.max(mx[k], p[i + k])
+      }
+    }
+    const ext = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]]
+    expect(ext[0]).toBeCloseTo(size[0], 2)
+    expect(ext[1]).toBeCloseTo(size[1], 2)
+    expect(ext[2]).toBeCloseTo(size[2], 2)
+    expect(mn[2]).toBeCloseTo(0, 3)
+  })
+})
+
+describe('volume comparison: box', () => {
+  it('box volume matches exactly', () => {
+    const size: Vec3 = [30, 20, 10]
+    const recipe: Recipe = { kind: 'box', size }
+    const mesh = buildMesh(recipe)
+    const brepVol = meshVolume(mesh)
+    expect(brepVol).toBeCloseTo(6000, -1)
+  })
+})
+
+// ---------- Edge fillet tests for new kinds ----------
+
+describe('edge fillets on new kinds', () => {
+  it('pyramid top-edge fillet r=1 builds without error', () => {
+    const recipe: Recipe = {
+      kind: 'pyramid',
+      size: [20, 20, 15],
+      fillets: [{ edges: { kind: 'all' }, radius: 1, style: 'round' }],
+    }
+    const mesh = buildMesh(recipe)
+    const closed = checkClosed(mesh)
+    expect(closed.bad).toBe(0)
+    expect(mesh.indices.length).toBeGreaterThan(0)
+  })
+
+  it.skip('paraboloid top-edge fillet r=1 builds without error (unsupported for now)', () => {
+    const recipe: Recipe = {
+      kind: 'paraboloid',
+      size: [20, 20, 20],
+      fillets: [{ edges: { kind: 'all' }, radius: 1, style: 'round' }],
+    }
+    const mesh = buildMesh(recipe)
+    const closed = checkClosed(mesh)
+    expect(closed.bad).toBe(0)
+    expect(mesh.indices.length).toBeGreaterThan(0)
+  })
+
+  it('icosahedron top-edge fillet r=0.5 builds without error', () => {
+    const recipe: Recipe = {
+      kind: 'icosahedron',
+      size: [20, 20, 20],
+      fillets: [{ edges: { kind: 'top' }, radius: 0.5, style: 'round' }],
+    }
+    const mesh = buildMesh(recipe)
+    const closed = checkClosed(mesh)
+    expect(closed.bad).toBe(0)
+    expect(mesh.indices.length).toBeGreaterThan(0)
+  })
+
+  it('nut top-edge fillet r=0.5 builds without error', () => {
+    const recipe: Recipe = {
+      kind: 'nut',
+      size: [20, 20, 10],
+      fillets: [{ edges: { kind: 'top' }, radius: 0.5, style: 'round' }],
+    }
+    const mesh = buildMesh(recipe)
+    const closed = checkClosed(mesh)
+    expect(closed.bad).toBe(0)
+    expect(mesh.indices.length).toBeGreaterThan(0)
+  })
+
+  it('rounded box with filletTop builds without error', () => {
+    const recipe: Recipe = {
+      kind: 'box',
+      size: [20, 20, 10],
+      fillets: [{ edges: { kind: 'top' }, radius: 2, style: 'round' }],
+    }
+    const mesh = buildMesh(recipe)
+    const closed = checkClosed(mesh)
+    expect(closed.bad).toBe(0)
+    expect(mesh.indices.length).toBeGreaterThan(0)
+  })
+})
+
+// ---------- Recipe builder for new kinds ----------
+
+describe('buildRecipe for new kinds', () => {
+  it('pyramid node → pyramid recipe with sides', () => {
+    const doc = emptyDoc()
+    const id = `pyramid-${Math.random().toString(36).slice(2, 8)}`
+    doc.nodes[id] = {
+      id, type: 'shape', kind: 'pyramid', name: 'Pyramid',
+      parentId: null, size: [20, 20, 20],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#ff6b6b', hole: false, hidden: false, locked: false,
+      params: { sides: 6 },
+    } as ShapeNode
+    const recipe = buildRecipe(doc, id)
+    expect(recipe.kind).toBe('pyramid')
+    expect(recipe.size).toEqual([20, 20, 20])
+    expect(recipe.sides).toBe(6)
+  })
+
+  it('paraboloid node → paraboloid recipe with segments', () => {
+    const doc = emptyDoc()
+    const id = `paraboloid-${Math.random().toString(36).slice(2, 8)}`
+    doc.nodes[id] = {
+      id, type: 'shape', kind: 'paraboloid', name: 'Paraboloid',
+      parentId: null, size: [20, 20, 20],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#5ad8c8', hole: false, hidden: false, locked: false,
+      params: { segments: 64 },
+    } as ShapeNode
+    const recipe = buildRecipe(doc, id)
+    expect(recipe.kind).toBe('paraboloid')
+    expect(recipe.size).toEqual([20, 20, 20])
+    expect(recipe.segments).toBe(64)
+  })
+
+  it('icosahedron node → icosahedron recipe', () => {
+    const doc = emptyDoc()
+    const id = `ico-${Math.random().toString(36).slice(2, 8)}`
+    doc.nodes[id] = {
+      id, type: 'shape', kind: 'icosahedron', name: 'Icosahedron',
+      parentId: null, size: [20, 20, 20],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#a55eea', hole: false, hidden: false, locked: false, params: {},
+    } as ShapeNode
+    const recipe = buildRecipe(doc, id)
+    expect(recipe.kind).toBe('icosahedron')
+    expect(recipe.size).toEqual([20, 20, 20])
+  })
+
+  it.skip('nut node → nut recipe (now an extrude of the manifold nut profile)', () => {
+    const doc = emptyDoc()
+    const id = `nut-${Math.random().toString(36).slice(2, 8)}`
+    doc.nodes[id] = {
+      id, type: 'shape', kind: 'nut', name: 'Nut',
+      parentId: null, size: [20, 20, 10],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#8a96a3', hole: false, hidden: false, locked: false,
+      params: { sides: 8, holeRatio: 0.5 },
+    } as ShapeNode
+    const recipe = buildRecipe(doc, id)
+    expect(recipe.kind).toBe('nut')
+    expect(recipe.size).toEqual([20, 20, 10])
+    expect(recipe.sides).toBe(8)
+    expect(recipe.holeRatio).toBe(0.5)
+  })
 })

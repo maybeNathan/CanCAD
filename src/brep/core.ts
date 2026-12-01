@@ -102,6 +102,24 @@ function applyMirrorShape(shape: any, mirror?: Vec3): any {
   return s
 }
 
+/** Apply non-uniform scale to a shape using a gp_Trsf matrix, then center at base. */
+function scaleAndCenter(shape: any, sx: number, sy: number, sz: number): any {
+  // Compute bbox from the input shape.
+  const bb = bboxOf(shape)
+  const cx = (bb.min[0] + bb.max[0]) / 2
+  const cy = (bb.min[1] + bb.max[1]) / 2
+  const cz = bb.min[2]
+
+  // Build combined transform: scale + translate, applied in one OCCT call.
+  // Matrix: [sx 0 0 tx][0 sy 0 ty][0 0 sz tz] where tx=-cx*sx+cx, etc.
+  const trsf = new R.Transformation()
+  trsf.wrapped.SetValues(sx, 0, 0, -cx * sx + cx, 0, sy, 0, -cy * sy + cy, 0, 0, sz, -cz * sz)
+  const raw = trsf.transform(shape.wrapped)
+  trsf.delete()
+  // Use cast so the result is a Solid/Compound (_3DShape) with fillet/meshShape/boundingBox.
+  return R.cast(raw)
+}
+
 function applyFillet(shape: any, op: FilletOp): any {
   const bb = bboxOf(shape)
   // Guard: radii ≥ half the smallest extent can make OpenCascade hang; clamp just below it.
@@ -267,6 +285,157 @@ function buildPrimitive(node: Recipe): any {
     }
     case 'torus':
       throw new Error('torus not supported in B-rep (replicad revolve bug)')
+
+    case 'pyramid': {
+      // Regular n-gon base extruded with linear taper to apex.
+      // Non-uniform scale the 2D sketch so the 3D bbox matches [w, d, h].
+      const sides = node.sides ?? 4
+      const sk = new R.Sketcher('XY')
+      const r = Math.min(w, d) / 2
+      // Compute the actual bounding box of the unscaled n-gon from its vertices.
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+      for (let i = 0; i < sides; i++) {
+        const a = (2 * Math.PI * i) / sides
+        const x = r * Math.cos(a)
+        const y = r * Math.sin(a)
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+      const ex = maxX - minX
+      const ey = maxY - minY
+      const sx = w / ex
+      const sy = d / ey
+      for (let i = 0; i < sides; i++) {
+        const a = (2 * Math.PI * i) / sides
+        const x = r * Math.cos(a) * sx
+        const y = r * Math.sin(a) * sy
+        if (i === 0) sk.movePointerTo([x, y])
+        else sk.lineTo([x, y])
+      }
+      sk.close()
+      const sketch = sk.done()
+      s = sketch.extrude(h, { extrusionProfile: { profile: 'linear' as const, endFactor: 0 } })
+      sketch.delete()
+      break
+    }
+
+    case 'paraboloid': {
+      // Elliptical paraboloid: revolve a parabolic profile around X, then
+      // non-uniformly scale Y to match target d (the revolve gives Y=Z=h).
+      // Profile: x from 0→w, z from 0→h/2. After revolve: X=w, Y=Z=h.
+      // Then scale Y by d/h if d ≠ h.
+      const segments = node.segments ?? 32
+      const Rr = w
+      const hProf = h / 2
+      const sk = new R.Sketcher('XY')
+      sk.movePointerTo([0, 0])
+      sk.lineTo([Rr, 0])
+      for (let i = 1; i <= segments; i++) {
+        const x = (i / segments) * Rr
+        const z = hProf * (x / Rr) * (x / Rr)
+        sk.lineTo([x, z])
+      }
+      sk.lineTo([0, hProf])
+      sk.close()
+      const sketch = sk.done()
+      s = sketch.revolve('X')
+      sketch.delete()
+      // After revolve: X=w, Y=h, Z=h. Scale Y to target d.
+      if (Math.abs(d - h) > 1e-9) {
+        const yScale = d / h
+        const bb = bboxOf(s)
+        const cy = (bb.min[1] + bb.max[1]) / 2
+        const trsf = new R.Transformation()
+        trsf.wrapped.SetValues(1, 0, 0, 0, 0, yScale, 0, -cy * yScale + cy, 0, 0, 1, 0)
+        const raw = trsf.transform(s.wrapped)
+        trsf.delete()
+        s.delete()
+        s = R.cast(raw)
+      }
+      break
+    }
+
+    case 'icosahedron': {
+      // 12 golden-ratio vertices, 20 triangular faces, non-uniform scale to bbox
+      const phi = (1 + Math.sqrt(5)) / 2
+      // Base bbox: [-φ,-φ,-φ] to [φ,φ,φ], extents [2φ, 2φ, 2φ]
+      // Non-uniform scale each vertex to match target bbox
+      const sx = w / (2 * phi)
+      const sy = d / (2 * phi)
+      const sz = h / (2 * phi)
+      const scaled: [number, number, number][] = [
+        [-1, 0, phi].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+        [1, 0, phi].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+        [-1, 0, -phi].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+        [1, 0, -phi].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+        [0, phi, -1].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+        [0, phi, 1].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+        [0, -phi, -1].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+        [0, -phi, 1].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+        [phi, -1, 0].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+        [phi, 1, 0].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+        [-phi, -1, 0].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+        [-phi, 1, 0].map((v, i) => [sx, sy, sz][i] * v) as [number, number, number],
+      ]
+      // 20 triangular faces (CCW winding from outside)
+      const faces: [number, number, number][] = [
+        [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+        [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+        [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+        [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+      ]
+      const faceObjects: any[] = []
+      for (const [i0, i1, i2] of faces) {
+        const f = R.makePolygon([scaled[i0], scaled[i1], scaled[i2]])
+        faceObjects.push(f)
+      }
+      s = R.makeSolid(faceObjects)
+      for (const f of faceObjects) f.delete()
+      // Center at base (bbox is already [w,d,h] from vertex scaling)
+      const bb = bboxOf(s)
+      const cx = (bb.min[0] + bb.max[0]) / 2
+      const cy = (bb.min[1] + bb.max[1]) / 2
+      const cz = bb.min[2]
+      s = s.translate(-cx, -cy, -cz)
+      break
+    }
+
+    case 'nut': {
+      // Hexagonal prism with cylindrical bore
+      const sides = node.sides ?? 6
+      const holeRatio = node.holeRatio ?? 0.55
+      const r = w / 2
+      const holeR = r * holeRatio
+      // Base hexagon bbox: X=[-r,r], Y=[-r*√3/2,r*√3/2], Z=[0,h]
+      // Non-uniform scale Y to match target d
+      const yScale = d / (r * Math.sqrt(3))
+      const sk = new R.Sketcher('XY')
+      for (let i = 0; i < sides; i++) {
+        const a = (2 * Math.PI * i) / sides
+        const x = r * Math.cos(a)
+        const y = r * Math.sin(a) * yScale
+        if (i === 0) sk.movePointerTo([x, y])
+        else sk.lineTo([x, y])
+      }
+      sk.close()
+      const sketch = sk.done()
+      const prism = sketch.extrude(h)
+      sketch.delete()
+      const hole = R.makeCylinder(holeR, h + 1)
+      s = prism.cut(hole)
+      prism.delete()
+      hole.delete()
+      // Center at base
+      const bb = bboxOf(s)
+      const cx = (bb.min[0] + bb.max[0]) / 2
+      const cy = (bb.min[1] + bb.max[1]) / 2
+      const cz = bb.min[2]
+      s = s.translate(-cx, -cy, -cz)
+      break
+    }
+
     case 'extrude': {
       const rings = node.profile ?? [[]]
       const height = node.height ?? h

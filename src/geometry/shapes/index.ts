@@ -1,0 +1,51 @@
+import type { ShapeDef, ShapeKind } from '../../model/types'
+import { def as box } from './box'
+import { def as cylinder } from './cylinder'
+import { def as sphere } from './sphere'
+import { def as cone } from './cone'
+import { def as torus } from './torus'
+import { def as wedge } from './wedge'
+import { def as pyramid } from './pyramid'
+import { def as tube } from './tube'
+import { def as halfSphere } from './halfSphere'
+import { def as paraboloid } from './paraboloid'
+import { def as roof } from './roof'
+import { def as polygon } from './polygon'
+import { def as star } from './star'
+import { def as heart } from './heart'
+
+// Registry of all built-in shapes, keyed by kind.
+export const SHAPES: Partial<Record<ShapeKind, ShapeDef>> = {
+  box,
+  cylinder,
+  sphere,
+  cone,
+  torus,
+  wedge,
+  pyramid,
+  tube,
+  halfSphere,
+  paraboloid,
+  roof,
+  polygon,
+  star,
+  heart,
+}
+
+// Display order for the shape library.
+export const SHAPE_LIST: ShapeDef[] = [
+  box,
+  cylinder,
+  sphere,
+  cone,
+  torus,
+  wedge,
+  pyramid,
+  tube,
+  halfSphere,
+  paraboloid,
+  roof,
+  polygon,
+  star,
+  heart,
+]

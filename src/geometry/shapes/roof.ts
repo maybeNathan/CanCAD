@@ -1,0 +1,28 @@
+import type { ShapeDef, ParamValue } from '../../model/types'
+import { fitToSize, applyMirror } from '../kernel'
+import { contour, type Point2 } from './_helpers'
+
+// Roof: triangular prism (gable). Symmetric peak in XZ, extruded along Y.
+// Triangle: (-w/2,0) → (w/2,0) → (0,h).
+export const def: ShapeDef = {
+  kind: 'roof',
+  label: 'Roof',
+  category: 'extra',
+  defaultSize: [20, 20, 10],
+  defaultColor: '#c85a3a',
+  params: [],
+  build(wasm: any, size: [number, number, number], params: Record<string, ParamValue>) {
+    const { Manifold } = wasm
+    const [w, d, h] = size
+    const tri: Point2[] = [
+      [-w / 2, 0],
+      [w / 2, 0],
+      [0, h],
+    ]
+    const cs = contour(wasm, tri)
+    let m = cs.extrude(d)
+    // Rotate -90° about Y: triangle now in XZ, peak up, slope symmetric.
+    m = m.rotate([0, -90, 0])
+    return applyMirror(fitToSize(m, size), params)
+  },
+}

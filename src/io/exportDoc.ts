@@ -4,11 +4,12 @@
 
 import { evaluateWorld, exportManifold, getWasm } from '../geometry/evaluate'
 import { meshFromManifold, exportSTLBinary, exportSTLAscii } from './stl'
-import { exportOBJ } from './obj'
-import { export3MF } from './threemf'
+import { exportOBJ, exportOBJWithMTL } from './obj'
+import { export3MF, export3MFColored } from './threemf'
+import { writeZip } from './zip'
 import type { Doc, DocNode, GroupNode, ShapeNode } from '../model/types'
 
-export type ExportFormat = 'stl' | 'stl-ascii' | 'obj' | '3mf'
+export type ExportFormat = 'stl' | 'stl-ascii' | 'obj' | '3mf' | '3mf-color' | 'obj-mtl-zip'
 
 export interface ExportResult {
   data: ArrayBuffer | string | Uint8Array
@@ -62,6 +63,26 @@ export function exportDoc(
         filename,
         mime: 'model/3mf',
       }
+    case '3mf-color': {
+      const data = export3MFColored(doc, ids)
+      return {
+        data,
+        filename: `${baseName}.3mf`,
+        mime: 'model/3mf',
+      }
+    }
+    case 'obj-mtl-zip': {
+      const { obj, mtl } = exportOBJWithMTL(doc, ids)
+      const zipEntries = [
+        { name: `${sanitizeFilename(doc.name || 'untitled')}.obj`, data: new TextEncoder().encode(obj) },
+        { name: `${sanitizeFilename(doc.name || 'untitled')}.mtl`, data: new TextEncoder().encode(mtl) },
+      ]
+      return {
+        data: writeZip(zipEntries).buffer as ArrayBuffer,
+        filename: `${baseName}.zip`,
+        mime: 'application/zip',
+      }
+    }
   }
 }
 
@@ -77,6 +98,10 @@ function formatExt(format: ExportFormat): string {
       return 'obj'
     case '3mf':
       return '3mf'
+    case '3mf-color':
+      return '3mf'
+    case 'obj-mtl-zip':
+      return 'zip'
   }
 }
 

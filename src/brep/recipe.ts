@@ -492,6 +492,7 @@ function _filletFeaturesToOps(
   features: { edges: FilletEdges; radius: number; style: string }[],
   normalizeBy?: Vec3,
 ): FilletOp[] {
+  void normalizeBy // ShapeNodes normalize ref mids by size; groups keep raw local mm (see refFor in index.ts).
   return features.map(feat => ({
     radius: feat.radius,
     style: feat.style as 'round' | 'chamfer',

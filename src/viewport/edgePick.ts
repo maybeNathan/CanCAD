@@ -34,8 +34,8 @@ export interface EdgePick {
   getPickedRefs(): EdgeRef[]
   /** Indices of selected edges (debug / e2e). */
   debugSelected(): number[]
-  /** Debug / e2e: pickable edge count + canvas-relative screen midpoint of each. */
-  debugEdges(): Array<{ index: number; x: number; y: number }>
+  /** Debug / e2e: pickable edge count + canvas-relative screen midpoint of each, plus world mid. */
+  debugEdges(): Array<{ index: number; x: number; y: number; worldMid: [number, number, number] }>
   dispose(): void
 }
 
@@ -277,7 +277,7 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     nodeId: string
     edgeCount: number
     selected: number[]
-    edges: Array<{ index: number; x: number; y: number }>
+    edges: Array<{ index: number; x: number; y: number; worldMid: [number, number, number] }>
   } | null => {
     if (!state) return null
     if (select) {
@@ -292,7 +292,12 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
       selected: [...state.selected],
       edges: state.worldSegs.map((seg, i) => {
         const [x, y] = projectToScreen(seg.mid)
-        return { index: i, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 }
+        return {
+          index: i,
+          x: Math.round(x * 100) / 100,
+          y: Math.round(y * 100) / 100,
+          worldMid: [seg.mid.x, seg.mid.y, seg.mid.z] as [number, number, number],
+        }
       }),
     }
   }
@@ -320,7 +325,12 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
       if (!state) return []
       return state.worldSegs.map((seg, i) => {
         const [x, y] = projectToScreen(seg.mid)
-        return { index: i, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 }
+        return {
+          index: i,
+          x: Math.round(x * 100) / 100,
+          y: Math.round(y * 100) / 100,
+          worldMid: [seg.mid.x, seg.mid.y, seg.mid.z] as [number, number, number],
+        }
       })
     },
     dispose,

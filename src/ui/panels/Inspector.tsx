@@ -300,7 +300,7 @@ function filletsLabel(f: FilletFeature): string {
   return `${f.style === 'chamfer' ? 'Chamfer' : 'Round'} ${f.radius} mm · ${edges}`
 }
 
-function FilletsSection({ node }: { node: ShapeNode }) {
+function FilletsSection({ node }: { node: ShapeNode | GroupNode }) {
   const updateNode = useStore((s) => s.updateNode)
   const pending = useBrepStore((s) => s.pending)
   const errors = useBrepStore((s) => s.errors)
@@ -639,6 +639,9 @@ function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number 
         <NumberField label="Y" value={node.transform.rotation[1]} step={gridStep} unit="°" onChange={(v) => handleRotChange(1, v)} />
         <NumberField label="Z" value={node.transform.rotation[2]} step={gridStep} unit="°" onChange={(v) => handleRotChange(2, v)} />
       </div>
+
+      {/* B-rep edge fillets (work on the group's combined boolean geometry) */}
+      <FilletsSection node={node} />
 
       <div className="bf-section">
         <button className="bf-btn bf-btn-danger" style={{ width: '100%' }} onClick={ungroup}>

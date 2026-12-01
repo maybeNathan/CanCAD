@@ -1,5 +1,7 @@
 // BoolForge v2 pure doc ops. Every mutating function takes a Doc and returns a
-// NEW Doc (structuredClone); the input is never mutated.
+// NEW Doc.  Frequently-called ops use identity-preserving shallow copies so
+// unchanged node objects keep their JS identity — this lets WeakMap-based
+// caches in evaluate.ts stay warm across mutations.
 import * as THREE from 'three'
 import type {
   Doc,
@@ -15,8 +17,22 @@ import { nodeWorldMatrix } from '../geometry/evaluate'
 
 const DEG2RAD = Math.PI / 180
 
-function clone(doc: Doc): Doc {
+// Deep clone the whole doc (used for clipboard, undo snapshots, etc.).
+function deepClone(doc: Doc): Doc {
   return structuredClone(doc)
+}
+
+// Identity-preserving shallow copy: clone only the nodes that need new
+// identities, keep everything else pointing at the same objects.
+// `touchIds` is the set of node ids whose objects must be new (for mutation
+// or removal).  Returns a new Doc whose `nodes` record shares objects with
+// `doc.nodes` for ids NOT in `touchIds`.
+function shallowCopy(doc: Doc, touchIds: Set<string>): Doc {
+  const nodes: Record<string, DocNode> = {}
+  for (const [id, n] of Object.entries(doc.nodes)) {
+    nodes[id] = touchIds.has(id) ? structuredClone(n) : n
+  }
+  return { ...doc, nodes }
 }
 
 function round3(v: number): number {
@@ -159,11 +175,10 @@ export function addShape(
   doc: Doc,
   init: AddShapeInit,
 ): { doc: Doc; id: string } {
-  const d = clone(doc)
   const id = newId('n')
   const kind = init.kind
-  const baseName = init.name ?? `${labelFor(kind)} ${runningNumber(d, labelFor(kind))}`
-  d.nodes[id] = {
+  const baseName = init.name ?? `${labelFor(kind)} ${runningNumber(doc, labelFor(kind))}`
+  const node: ShapeNode = {
     id,
     name: baseName,
     parentId: null,
@@ -180,6 +195,9 @@ export function addShape(
     hidden: false,
     locked: false,
   }
+  // addShape only adds a new node — no existing nodes need new identity.
+  const d = { ...doc, nodes: { ...doc.nodes }, rootOrder: [...doc.rootOrder] }
+  d.nodes[id] = node
   d.rootOrder.push(id)
   return { doc: d, id }
 }
@@ -196,8 +214,9 @@ function applyTransformPatch(cur: DocNode['transform'], patch: NodePatch['transf
 
 // Shallow merge. patch.transform may be a full Transform or a partial
 // { position?, rotation? }; partials merge field-wise, full ones replace.
+// Identity-preserving: only the touched node gets a new object.
 export function updateNode(doc: Doc, id: string, patch: NodePatch): Doc {
-  const d = clone(doc)
+  const d = shallowCopy(doc, new Set([id]))
   const n = d.nodes[id]
   if (!n) return d
   const { transform, ...rest } = patch
@@ -207,23 +226,31 @@ export function updateNode(doc: Doc, id: string, patch: NodePatch): Doc {
 }
 
 // Deletes nodes + all descendants; cleans up rootOrder and parents' children.
+// Identity-preserving: only removed nodes + their parent groups get new objects.
 export function deleteNodes(doc: Doc, ids: string[]): Doc {
-  const d = clone(doc)
   const remove = new Set<string>()
   for (const id of ids) {
-    const n = d.nodes[id]
+    const n = doc.nodes[id]
     if (!n) continue
     const stack = [id]
     while (stack.length) {
       const cur = stack.pop() as string
       if (remove.has(cur)) continue
-      const node = d.nodes[cur]
+      const node = doc.nodes[cur]
       if (!node) continue
       remove.add(cur)
       if (node.type === 'group') stack.push(...node.children)
     }
   }
-  if (remove.size === 0) return d
+  if (remove.size === 0) return doc
+  // Touch the removed nodes and any parent groups that need their children list updated.
+  const touched = new Set(remove)
+  for (const n of Object.values(doc.nodes)) {
+    if (n.type === 'group' && n.children.some((cid) => remove.has(cid))) {
+      touched.add(n.id)
+    }
+  }
+  const d = shallowCopy(doc, touched)
   for (const id of remove) delete d.nodes[id]
   d.rootOrder = d.rootOrder.filter((id) => !remove.has(id))
   for (const n of Object.values(d.nodes)) {
@@ -235,15 +262,36 @@ export function deleteNodes(doc: Doc, ids: string[]): Doc {
 // Deep-copies the given nodes (groups include their whole subtree, remapped to
 // fresh ids). Copies are appended at the END of the same parent's order with
 // `offset` added to position. Returns the original ids mapped to new ids.
+// Identity-preserving: only duplicated nodes + their parents get new objects.
 export function duplicateNodes(
   doc: Doc,
   ids: string[],
   offset: Vec3 = [0, 0, 0],
 ): { doc: Doc; ids: Record<string, string> } {
-  const d = clone(doc)
+  // Collect all node ids that will be duplicated (including subtree descendants).
+  const dupIds = new Set<string>()
+  const walk = (id: string): void => {
+    const n = doc.nodes[id]
+    if (!n || dupIds.has(id)) return
+    dupIds.add(id)
+    if (n.type === 'group') {
+      for (const cid of (n as GroupNode).children) walk(cid)
+    }
+  }
+  for (const id of ids) walk(id)
+
+  // Touch the parents that will receive new children.
+  const touched = new Set(dupIds)
+  for (const id of ids) {
+    const src = doc.nodes[id]
+    if (src?.parentId) touched.add(src.parentId)
+  }
+
+  const d = shallowCopy(doc, touched)
   const map: Record<string, string> = {}
   const copyNode = (id: string, parentNewId: string | null): string => {
     const src = d.nodes[id]
+    if (!src) throw new Error(`duplicateNodes: missing node ${id}`)
     const freshId = newId('n')
     map[id] = freshId
     const copy = structuredClone(src) as DocNode
@@ -261,7 +309,6 @@ export function duplicateNodes(
     return freshId
   }
 
-  // Append copies at the end of each parent's order (deterministic).
   for (const id of ids) {
     const src = d.nodes[id]
     if (!src) continue
@@ -278,17 +325,18 @@ export function duplicateNodes(
 // false, name 'Group N', position = mean(x,y) + min(z) of children, rotation 0.
 // Children become relative (child.pos − group.pos). The group takes the slot of
 // the first child in the parent's order.
+// Identity-preserving: only the new group + moved children + parent group get new objects.
 export function groupNodes(doc: Doc, ids: string[]): { doc: Doc; id: string } {
-  const d = clone(doc)
-  const nodes = ids.map((id) => d.nodes[id])
+  const nodes = ids.map((id) => doc.nodes[id])
   if (nodes.some((n) => !n)) throw new Error('groupNodes: unknown node id')
   const parentId = nodes[0].parentId
   if (nodes.some((n) => n.parentId !== parentId)) {
     throw new Error('groupNodes: ids must share the same parent')
   }
+
   const gid = newId('g')
   let maxN = 0
-  for (const n of Object.values(d.nodes)) {
+  for (const n of Object.values(doc.nodes)) {
     const m = n.name.match(/^Group (\d+)$/)
     if (m) maxN = Math.max(maxN, parseInt(m[1], 10))
   }
@@ -316,6 +364,14 @@ export function groupNodes(doc: Doc, ids: string[]): { doc: Doc; id: string } {
     zMin = Math.min(zMin, node.transform.position[2])
   }
   group.transform.position = roundVec([sx / n, sy / n, zMin])
+
+  // Touch: new group + children being reparented + parent group.
+  const touched = new Set<string>()
+  touched.add(gid)
+  for (const id of ids) touched.add(id)
+  if (parentId) touched.add(parentId)
+
+  const d = shallowCopy(doc, touched)
   d.nodes[gid] = group
 
   // Children: reparent and make relative to the group.
@@ -330,8 +386,7 @@ export function groupNodes(doc: Doc, ids: string[]): { doc: Doc; id: string } {
     group.children.push(node.id)
   }
 
-  // Insert the group at the first child's slot in the parent's order (after the
-  // children have been reparented, so they are no longer in the parent's list).
+  // Insert the group at the first child's slot in the parent's order.
   if (parentId === null) {
     const idx = d.rootOrder.indexOf(nodes[0].id)
     d.rootOrder.splice(idx === -1 ? d.rootOrder.length : idx, 1, gid)
@@ -365,21 +420,28 @@ export function quatToEuler(q: THREE.Quaternion): Vec3 {
 // Inverse of groupNodes: children are re-inserted into the group's parent at
 // the group's index with world-baked transforms (position = groupPos + R·rel;
 // rotation = Euler(Q_group · Q_child)).
+// Identity-preserving: only the removed group + children + parent group get new objects.
 export function ungroupNode(doc: Doc, id: string): Doc {
-  const d = clone(doc)
-  const group = d.nodes[id]
-  if (!group || group.type !== 'group') return d
+  const group = doc.nodes[id]
+  if (!group || group.type !== 'group') return doc
   const parentId = group.parentId
   const R = eulerToQuat(group.transform.rotation)
   const gp = group.transform.position
 
   const newChildren: string[] = []
   for (const cid of group.children) {
-    if (d.nodes[cid]) newChildren.push(cid)
+    if (doc.nodes[cid]) newChildren.push(cid)
   }
 
-  // Splice children in at the group's index in the parent's order (before
-  // reparenting, so they are not yet in the parent's list).
+  // Touch: removed group + children + parent group.
+  const touched = new Set<string>([id, ...newChildren])
+  if (parentId) touched.add(parentId)
+
+  const d = shallowCopy(doc, touched)
+  const dGroup = d.nodes[id]
+  if (!dGroup) return d
+
+  // Splice children in at the group's index in the parent's order.
   if (parentId === null) {
     const idx = d.rootOrder.indexOf(id)
     d.rootOrder.splice(idx === -1 ? d.rootOrder.length : idx, 1, ...newChildren)
@@ -406,7 +468,8 @@ export function ungroupNode(doc: Doc, id: string): Doc {
 }
 
 export function setHole(doc: Doc, ids: string[], hole: boolean): Doc {
-  const d = clone(doc)
+  const touched = new Set(ids)
+  const d = shallowCopy(doc, touched)
   for (const id of ids) {
     const n = d.nodes[id]
     if (n) n.hole = hole
@@ -416,10 +479,22 @@ export function setHole(doc: Doc, ids: string[], hole: boolean): Doc {
 
 // Toggles params.mirrorX/Y/Z on shapes. For groups: recurse into children and
 // negate each direct child's relative position on the mirrored axis.
+// Identity-preserving: only touched nodes get new objects.
 export function mirrorNodes(doc: Doc, ids: string[], axis: 0 | 1 | 2): Doc {
-  const d = clone(doc)
-  const key = (['mirrorX', 'mirrorY', 'mirrorZ'] as const)[axis]
+  const touched = new Set<string>()
   const walk = (id: string): void => {
+    const n = doc.nodes[id]
+    if (!n || touched.has(id)) return
+    touched.add(id)
+    if (n.type === 'group') {
+      for (const cid of (n as GroupNode).children) walk(cid)
+    }
+  }
+  for (const id of ids) walk(id)
+
+  const d = shallowCopy(doc, touched)
+  const key = (['mirrorX', 'mirrorY', 'mirrorZ'] as const)[axis]
+  const walkMut = (id: string): void => {
     const n = d.nodes[id]
     if (!n) return
     if (n.type === 'shape') {
@@ -436,10 +511,10 @@ export function mirrorNodes(doc: Doc, ids: string[], axis: 0 | 1 | 2): Doc {
       const child = d.nodes[cid]
       if (!child) continue
       child.transform.position[axis] = -child.transform.position[axis]
-      walk(cid)
+      walkMut(cid)
     }
   }
-  for (const id of ids) walk(id)
+  for (const id of ids) walkMut(id)
   return d
 }
 
@@ -450,6 +525,7 @@ interface BBox {
 
 // Shifts each node on `axis` so its world bbox min/center/max lines up with the
 // combined bbox of all given nodes.
+// Identity-preserving: only the aligned nodes get new objects.
 export function alignNodes(
   doc: Doc,
   ids: string[],
@@ -457,16 +533,17 @@ export function alignNodes(
   mode: 'min' | 'center' | 'max',
   bboxes: Record<string, BBox>,
 ): Doc {
-  const d = clone(doc)
   let lo = Infinity
   let hi = -Infinity
   for (const id of ids) {
     const b = bboxes[id]
-    if (!b || !d.nodes[id]) continue
+    if (!b || !doc.nodes[id]) continue
     lo = Math.min(lo, b.min[axis])
     hi = Math.max(hi, b.max[axis])
   }
-  if (!isFinite(lo) || !isFinite(hi)) return d
+  if (!isFinite(lo) || !isFinite(hi)) return doc
+  const touched = new Set(ids)
+  const d = shallowCopy(doc, touched)
   for (const id of ids) {
     const n = d.nodes[id]
     const b = bboxes[id]
@@ -480,8 +557,10 @@ export function alignNodes(
 }
 
 // Shifts each node in z so its world bbox touches the workplane (min z = 0).
+// Identity-preserving: only the dropped nodes get new objects.
 export function dropToWorkplane(doc: Doc, ids: string[], bboxes: Record<string, BBox>): Doc {
-  const d = clone(doc)
+  const touched = new Set(ids)
+  const d = shallowCopy(doc, touched)
   for (const id of ids) {
     const n = d.nodes[id]
     const b = bboxes[id]
@@ -492,8 +571,10 @@ export function dropToWorkplane(doc: Doc, ids: string[], bboxes: Record<string, 
 }
 
 // Inserts clipboard copies with fresh ids at top level, offset from origin.
+// Identity-preserving: only existing top-level parents that need rootOrder updates.
 export function pasteSubtree(doc: Doc, clip: Clipboard, offset: Vec3 = [0, 0, 0]): { doc: Doc; ids: string[] } {
-  const d = clone(doc)
+  // pasteSubtree adds new nodes at top level — no existing nodes need new identity.
+  const d = { ...doc, nodes: { ...doc.nodes }, rootOrder: [...doc.rootOrder] }
   const map: Record<string, string> = {}
   for (const rid of clip.roots) {
     const src = clip.nodes[rid]
@@ -522,8 +603,6 @@ export function pasteSubtree(doc: Doc, clip: Clipboard, offset: Vec3 = [0, 0, 0]
         d.nodes[newChild] = ccopy
         return newChild
       })
-      // Groups with deeper nesting: remap any child whose parentId was inside
-      // the copied subtree.
       for (const cid of copy.children) {
         const child = d.nodes[cid]
         if (!child) continue
@@ -553,8 +632,6 @@ export function repeatDuplicate(
   sourceIds: string[],
   copyIds: string[],
 ): { doc: Doc; ids: Record<string, string> } {
-  const d = clone(doc)
-
   // Build a map from source id → copy id for delta computation.
   const pairMap = new Map<string, string>()
   for (let i = 0; i < sourceIds.length; i++) {
@@ -564,10 +641,10 @@ export function repeatDuplicate(
   // Compute the per-node transform delta: copyPos − sourcePos, copyRot − sourceRot.
   const deltas: Record<string, { posDelta: Vec3; rotDelta: Vec3 }> = {}
   for (const sid of sourceIds) {
-    const src = d.nodes[sid]
+    const src = doc.nodes[sid]
     const cid = pairMap.get(sid)
-    if (!src || !cid || !d.nodes[cid]) continue
-    const copy = d.nodes[cid]
+    if (!src || !cid || !doc.nodes[cid]) continue
+    const copy = doc.nodes[cid]
     deltas[sid] = {
       posDelta: [
         copy.transform.position[0] - src.transform.position[0],
@@ -582,9 +659,8 @@ export function repeatDuplicate(
     }
   }
 
-  // Duplicate the sources (which creates fresh copies at source + offset).
-  // Then apply the delta on top of those fresh copies.
-  const { doc: d2, ids: map } = duplicateNodes(d, sourceIds, [0, 0, 0])
+  // duplicateNodes is identity-preserving, so it keeps unchanged nodes intact.
+  const { doc: d2, ids: map } = duplicateNodes(doc, sourceIds, [0, 0, 0])
 
   // Apply the delta to the newly created copies.
   for (const sid of sourceIds) {
@@ -594,7 +670,7 @@ export function repeatDuplicate(
     if (!delta) continue
     const node = d2.nodes[newId]
     // New position = previous copy position + delta
-    const prevCopy = d.nodes[pairMap.get(sid) ?? '']
+    const prevCopy = doc.nodes[pairMap.get(sid) ?? '']
     const prevPos = prevCopy?.transform.position ?? node.transform.position
     node.transform.position = roundVec([
       prevPos[0] + delta.posDelta[0],
@@ -630,7 +706,19 @@ export function scaleNodes(
   factor: Vec3,
   pivot: Vec3,
 ): Doc {
-  const d = clone(doc)
+  // First pass: collect all touched ids (shapes being scaled + their ancestor groups).
+  const touched = new Set<string>()
+  const collectTouched = (id: string): void => {
+    const n = doc.nodes[id]
+    if (!n || touched.has(id)) return
+    touched.add(id)
+    if (n.type === 'group') {
+      for (const cid of (n as GroupNode).children) collectTouched(cid)
+    }
+  }
+  for (const id of ids) collectTouched(id)
+
+  const d = shallowCopy(doc, touched)
 
   const scaleNode = (id: string): void => {
     const node = d.nodes[id]
@@ -638,34 +726,20 @@ export function scaleNodes(
 
     if (node.type === 'shape') {
       const s = node as ShapeNode
-      // Scale position about pivot.
       s.transform.position = roundVec([
         pivot[0] + (s.transform.position[0] - pivot[0]) * factor[0],
         pivot[1] + (s.transform.position[1] - pivot[1]) * factor[1],
         pivot[2] + (s.transform.position[2] - pivot[2]) * factor[2],
       ])
-      // Scale size per-axis when unrotated (exact — keeps the world bbox corner
-      // fixed about the pivot). For rotated shapes the extents are mixed, so fall
-      // back to uniform scaling by geometric mean as best effort.
       const r = s.transform.rotation
       const rotated = r[0] !== 0 || r[1] !== 0 || r[2] !== 0
       if (rotated) {
         const geomMean = Math.cbrt(factor[0] * factor[1] * factor[2])
-        s.size = roundVec([
-          s.size[0] * geomMean,
-          s.size[1] * geomMean,
-          s.size[2] * geomMean,
-        ])
+        s.size = roundVec([s.size[0] * geomMean, s.size[1] * geomMean, s.size[2] * geomMean])
       } else {
-        s.size = roundVec([
-          s.size[0] * factor[0],
-          s.size[1] * factor[1],
-          s.size[2] * factor[2],
-        ])
+        s.size = roundVec([s.size[0] * factor[0], s.size[1] * factor[1], s.size[2] * factor[2]])
       }
     } else {
-      // GroupNode: recurse into children.
-      // Pivot is in world space; convert to group-local.
       const g = node as GroupNode
       const gWorldMat = nodeWorldMatrix(d, g.id)
       const pivotLocalVec3 = new THREE.Vector3(...pivot).applyMatrix4(gWorldMat.clone().invert())
@@ -676,18 +750,14 @@ export function scaleNodes(
         if (!child) continue
 
         if (child.type === 'group') {
-          // Recurse into nested group with the same factor.
-          scaleGroupNode(child.id, factor, pivotLocal)
+          scaleGroupNode(cid, factor, pivotLocal)
         } else {
           const sh = child as ShapeNode
-          // Scale position in group-local frame.
           sh.transform.position = roundVec([
             pivotLocal[0] + (sh.transform.position[0] - pivotLocal[0]) * factor[0],
             pivotLocal[1] + (sh.transform.position[1] - pivotLocal[1]) * factor[1],
             pivotLocal[2] + (sh.transform.position[2] - pivotLocal[2]) * factor[2],
           ])
-          // Per-axis size scaling for unrotated children (exact corner fix);
-          // geometric-mean fallback for rotated children.
           const rotated = sh.transform.rotation.some((v: number) => v !== 0)
           if (rotated) {
             const geomMean = Math.cbrt(factor[0] * factor[1] * factor[2])

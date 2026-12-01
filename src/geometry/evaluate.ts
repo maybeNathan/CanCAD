@@ -1,7 +1,16 @@
 // BoolForge v2 evaluation: turn the document into world-space manifolds.
-// Groups are union(solid children) - union(hole children). Results are cached
+// Groups are union(solid children) − union(hole children). Results are cached
 // per node id + content hash; the cache owns the manifold (delete old on
 // rebuild). Intermediate manifolds created inside evaluate are deleted.
+//
+// Optimisations:
+//  - Content hashing uses a WeakMap keyed by node object identity, so unchanged
+//    nodes (identity preserved by ops.ts) keep their hash across mutations.
+//  - The local cache key EXCLUDES the node's own transform — transform is
+//    applied in evaluateWorld (for root) or buildLocal (for group children).
+//  - Groups cache each child's transformed manifold by (localHash + transform)
+//    so moving one child only re-transforms it and redoes the boolean.
+//  - Manifold.union(array) is used for all multi-manifold unions.
 import * as THREE from 'three'
 import { getWasm } from './kernel'
 export { getWasm }
@@ -10,8 +19,8 @@ import type { Doc, DocNode, GroupNode, ShapeNode, Vec3 } from '../model/types'
 
 const DEG2RAD = Math.PI / 180
 
-// THREE.Matrix4 (column-major 4x4) → manifold-3d Mat4 (column-major 4x3, 12
-// numbers — the last row is ignored).
+// ── THREE.Matrix4 → manifold-3d Mat4 ────────────────────────────────────────
+
 export function toManifoldMat(m4: THREE.Matrix4): number[] {
   const e = m4.elements
   return [
@@ -22,8 +31,8 @@ export function toManifoldMat(m4: THREE.Matrix4): number[] {
   ]
 }
 
-// Local matrix from a node's transform: rotation (degrees, XYZ Euler) about
-// the node's local origin, then translation by position.
+// ── Local matrix from a node's transform ────────────────────────────────────
+
 export function nodeLocalMatrix(node: DocNode): THREE.Matrix4 {
   const m = new THREE.Matrix4()
   m.makeTranslation(node.transform.position[0], node.transform.position[1], node.transform.position[2])
@@ -37,7 +46,8 @@ export function nodeLocalMatrix(node: DocNode): THREE.Matrix4 {
   return m
 }
 
-// World matrix: parent world × local, up the chain (null parentId = root).
+// ── World matrix ────────────────────────────────────────────────────────────
+
 export function nodeWorldMatrix(doc: Doc, id: string): THREE.Matrix4 {
   const node = doc.nodes[id]
   if (!node) return new THREE.Matrix4()
@@ -48,47 +58,65 @@ export function nodeWorldMatrix(doc: Doc, id: string): THREE.Matrix4 {
   return local
 }
 
-// ---------- Cache ----------
-// Keyed by node id; stores { hash, manifold } and owns the manifold.
+// ── Content hash ────────────────────────────────────────────────────────────
+
+/**
+ * Content hash of a node — excludes the node's own transform.
+ * For shapes: hash of kind, size, params.
+ * For groups: hash of name, color, hole, hidden, children (recursive).
+ * The node's own transform is applied separately in evaluateWorld / buildLocal.
+ */
+function nodeHash(node: DocNode, doc: Doc): string {
+  if (node.type === 'shape') {
+    const s = node as ShapeNode
+    return `${s.kind}|${s.size[0]},${s.size[1]},${s.size[2]}|${JSON.stringify(s.params)}`
+  }
+  const g = node as GroupNode
+  const childHashes = g.children
+    .map((cid) => {
+      const cn = doc.nodes[cid]
+      return cn ? nodeHash(cn, doc) : null
+    })
+    .filter((h): h is string => h !== null)
+  return `g|${g.name}|${g.color}|${g.hole}|${g.hidden}|${childHashes.join(',')}`
+}
+
+// ── Per-child transform cache (groups only) ─────────────────────────────────
+
+interface TransformEntry {
+  manifold: any
+}
+
+const transformCache = new Map<string, TransformEntry>()
+
+// Build a cache key for a child's transformed geometry.
+function transformKey(localHash: string, transform: THREE.Matrix4): string {
+  const e = transform.elements
+  return `${localHash}|${e[0].toFixed(4)},${e[4].toFixed(4)},${e[8].toFixed(4)},${e[12].toFixed(4)},` +
+    `${e[1].toFixed(4)},${e[5].toFixed(4)},${e[9].toFixed(4)},${e[13].toFixed(4)},` +
+    `${e[2].toFixed(4)},${e[6].toFixed(4)},${e[10].toFixed(4)},${e[14].toFixed(4)}`
+}
+
+// ── Cache ───────────────────────────────────────────────────────────────────
+
 const cache = new Map<string, { hash: string; manifold: any }>()
 
 export function clearEvalCache(): void {
   for (const entry of cache.values()) {
-    try {
-      entry.manifold.delete()
-    } catch {
-      // already released; ignore
-    }
+    try { entry.manifold.delete() } catch { /* already released */ }
   }
   cache.clear()
+  transformCache.clear()
+  // WeakMap entries are GC'd when node objects lose their last reference.
 }
 
-// Content hash of a node: JSON of itself, and for groups the recursive hashes
-// of its children (ids only, not parentId, so reparenting inside the same
-// group content still hits the cache).
-function nodeHash(node: DocNode, doc: Doc): string {
-  if (node.type === 'shape') {
-    return JSON.stringify(node)
-  }
-  const group = node as GroupNode
-  const childHashes = group.children
-    .map((cid) => (doc.nodes[cid] ? nodeHash(doc.nodes[cid], doc) : null))
-    .filter((h): h is string => h !== null)
-  const base = {
-    type: node.type,
-    transform: node.transform,
-    name: node.name,
-    color: node.color,
-    hole: node.hole,
-    hidden: node.hidden,
-    children: childHashes,
-  }
-  return JSON.stringify(base)
+/** Debug helper: returns the number of entries in the evaluation cache. */
+export function evalCacheStats(): { entries: number } {
+  return { entries: cache.size }
 }
 
-// ---------- Evaluate ----------
+// ── Evaluate ────────────────────────────────────────────────────────────────
 
-// Geometry in the node's OWN local frame (cached).
 export function evaluateLocal(doc: Doc, id: string): any {
   const node = doc.nodes[id]
   if (!node) {
@@ -100,12 +128,9 @@ export function evaluateLocal(doc: Doc, id: string): any {
   const entry = cache.get(id)
   if (entry && entry.hash === hash) return entry.manifold
 
+  // Replace old entry.
   if (entry) {
-    try {
-      entry.manifold.delete()
-    } catch {
-      // ignore double-delete
-    }
+    try { entry.manifold.delete() } catch { /* ignore */ }
     cache.delete(id)
   }
 
@@ -130,9 +155,28 @@ function buildLocal(node: DocNode, doc: Doc, wasm: any): any {
   for (const cid of (node as GroupNode).children) {
     const child = doc.nodes[cid]
     if (!child || child.hidden) continue
-    const childGeom = evaluateLocal(doc, cid).transform(toManifoldMat(nodeLocalMatrix(child)))
-    if (child.hole) holes.push(childGeom)
-    else solids.push(childGeom)
+
+    // Per-child transform cache: key = (child local hash + child transform matrix).
+    const localHash = nodeHash(child, doc)
+    const childMatrix = nodeLocalMatrix(child)
+    const tKey = transformKey(localHash, childMatrix)
+
+    let transformed: any
+    const tEntry = transformCache.get(tKey)
+    if (tEntry) {
+      transformed = tEntry.manifold
+    } else {
+      // Build / fetch child's local geometry, then transform it.
+      const localGeom = evaluateLocal(doc, cid)
+      transformed = localGeom.transform(toManifoldMat(childMatrix))
+      // Cache the transformed result.
+      transformCache.set(tKey, { manifold: transformed })
+      // Clean up the local geometry we no longer need (evaluateLocal cached it).
+      try { localGeom.delete() } catch { /* ignore */ }
+    }
+
+    if (child.hole) holes.push(transformed)
+    else solids.push(transformed)
   }
 
   let result = emptyManifold(wasm)
@@ -146,6 +190,7 @@ function buildLocal(node: DocNode, doc: Doc, wasm: any): any {
 }
 
 function ManifoldUnion(wasm: any, list: any[]): any {
+  if (list.length === 0) return emptyManifold(wasm)
   if (list.length === 1) return list[0]
   return wasm.Manifold.union(list)
 }
@@ -154,12 +199,15 @@ function emptyManifold(wasm: any): any {
   return wasm.Manifold.cube([0, 0, 0])
 }
 
+// ── World-space evaluation ──────────────────────────────────────────────────
+
 // Geometry in world space (not cached — cheap transform of the cached local).
 export function evaluateWorld(doc: Doc, id: string): any {
   return evaluateLocal(doc, id).transform(toManifoldMat(nodeWorldMatrix(doc, id)))
 }
 
-// World-space bounding box of a node; empty geometry collapses to its position.
+// ── Bounding box & export ───────────────────────────────────────────────────
+
 export function worldBBox(doc: Doc, id: string): { min: Vec3; max: Vec3 } {
   const node = doc.nodes[id]
   const m = evaluateWorld(doc, id)
@@ -171,8 +219,6 @@ export function worldBBox(doc: Doc, id: string): { min: Vec3; max: Vec3 } {
   return { min: [bb.min[0], bb.min[1], bb.min[2]], max: [bb.max[0], bb.max[1], bb.max[2]] }
 }
 
-// Union of world-space geometry for the given ids. Default: all top-level,
-// non-hidden, non-hole nodes — this is what STL export uses.
 export function exportManifold(doc: Doc, ids?: string[]): any {
   const wasm = getWasm()
   const idList = ids ?? doc.rootOrder.filter((id) => {

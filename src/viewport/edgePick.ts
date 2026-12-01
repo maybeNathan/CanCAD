@@ -27,6 +27,8 @@ export interface EdgePick {
   /** Start picking edges on `nodeId`. No-op (returns false) if no API or unsupported. */
   start(nodeId: string): Promise<boolean>
   stop(): void
+  /** Apply: stop and deliver the picked EdgeRefs to the Inspector. */
+  apply(): void
   active(): boolean
   /** EdgeRefs for every selected edge (empty until selection is toggled). */
   getPickedRefs(): EdgeRef[]
@@ -179,13 +181,28 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     return true
   }
 
-  const stop = (): void => {
+  const getPickedRefs = (): EdgeRef[] => {
+    if (!state) return []
+    const refs: EdgeRef[] = []
+    for (const i of [...state.selected].sort((a, b) => a - b)) {
+      refs.push(state.edges[i].ref)
+    }
+    return refs
+  }
+
+  const stop = (commit?: 'apply' | 'cancel'): void => {
     if (!state) return
+    const refs = getPickedRefs()
     clearLines()
     state = null
     root.visible = false
     canvas.style.cursor = ''
     scene.requestRender()
+    if (commit === 'apply') {
+      ;(window as any).__bf?.onEdgePickDone?.({ kind: 'refs', refs })
+    } else if (commit === 'cancel') {
+      ;(window as any).__bf?.onEdgePickCancel?.()
+    }
   }
 
   // ---------- Pointer interaction ----------
@@ -243,7 +260,7 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     if (e.key !== 'Escape' || !state) return
     e.stopPropagation()
     e.preventDefault()
-    stop()
+    stop('cancel')
   }
 
   canvas.addEventListener('pointerdown', onPointerDown, true)
@@ -287,15 +304,10 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
   return {
     start,
     stop,
+    /** Apply: stop and hand the picked EdgeRefs to the Inspector draft panel. */
+    apply: () => stop('apply'),
     active: () => state != null,
-    getPickedRefs: () => {
-      if (!state) return []
-      const refs: EdgeRef[] = []
-      for (const i of [...state.selected].sort((a, b) => a - b)) {
-        refs.push(state.edges[i].ref)
-      }
-      return refs
-    },
+    getPickedRefs,
     debugSelected: () => (state ? [...state.selected] : []),
     debugEdges: () => {
       if (!state) return []

@@ -71,6 +71,7 @@ export default function Viewport() {
     // Edge-pick control (Inspector "+ Fillet edges" / e2e).
     ;(window as any).__bf.startEdgePick = (id: string): Promise<boolean> => edgePick.start(id)
     ;(window as any).__bf.stopEdgePick = (): void => edgePick.stop()
+    ;(window as any).__bf.applyEdgePick = (): void => edgePick.apply()
     // Expose the scene so App's quick-add buttons can call placeNewShape, and
     // bind __bf.setView directly onto the live object (the module-level literal
     // in App.tsx is replaced on remount).
@@ -198,6 +199,7 @@ export default function Viewport() {
       delete (window as any).__bf.setWorkplaneTool
       delete (window as any).__bf.startEdgePick
       delete (window as any).__bf.stopEdgePick
+      delete (window as any).__bf.applyEdgePick
       delete (window as any).__bfViewportSetView
       delete (window as any).__bf.setViewport
       delete (window as any).__bf.viewportScene

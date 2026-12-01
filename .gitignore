@@ -3,3 +3,4 @@ dist/
 rust-csg/target/
 .verify-deploy-serve.log
 *.log
+shots/

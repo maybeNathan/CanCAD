@@ -23,12 +23,12 @@ if [ -n "$PID" ]; then
 fi
 
 echo "[verify-deploy] serve dist on :$PORT"
-npx serve -s dist -l "$PORT" > "$LOG" 2>&1 &
+setsid nohup npx serve -s dist -l "$PORT" > "$LOG" 2>&1 < /dev/null &
 SERVE_PID=$!
-sleep 2
+for i in $(seq 1 20); do curl -s -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 0.5; done
 
 echo "[verify-deploy] HTTP check"
-CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT/")
+CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT/" || true)
 if [ "$CODE" = "200" ]; then
   echo "[verify-deploy] OK: HTTP 200 on :$PORT (serve pid $SERVE_PID)"
 else

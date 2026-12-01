@@ -54,6 +54,7 @@ export const def: ShapeDef = {
     cs = new CrossSection([pts], 'EvenOdd')
 
     const m = roundedPrism(wasm, cs, h, { top, bottom, style })
+    cs.delete() // roundedPrism does not consume its profile
     return applyMirror(fitToSize(m, size), params)
   },
 }

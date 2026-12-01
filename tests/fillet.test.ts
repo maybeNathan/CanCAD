@@ -53,8 +53,8 @@ describe('roundedPrism', () => {
 
     // Analytic: top 2mm is a frustum from 20×20 to 16×16.
     // Bottom 8mm: 20×20×8 = 3200
-    // Top 2mm frustum: (20² + 20×16 + 16²) / 3 × 2 = (400 + 320 + 256) / 3 × 2 = 490.667
-    const analyticVol = 3200 + 490.667
+    // Top 2mm frustum: (20² + 20×16 + 16²) / 3 × 2 = (400 + 320 + 256) / 3 × 2 = 650.667 (976/3×2)
+    const analyticVol = 3200 + 976 / 3 * 2
     const vol = m.volume()
     const ratio = vol / analyticVol
     expect(ratio).toBeGreaterThan(0.99)
@@ -78,10 +78,10 @@ describe('roundedPrism', () => {
     const m = roundedPrism(wasm, cs, 10, { top: 2, bottom: 2, style: 'chamfer' })
     cs.delete()
 
-    // Top frustum: 490.667 (same as before)
-    // Bottom frustum: 490.667
+    // Top frustum: 976/3×2 = 650.667
+    // Bottom frustum: 650.667
     // Middle: 20×20×6 = 2400
-    const analyticVol = 490.667 + 490.667 + 2400
+    const analyticVol = 2 * (976 / 3 * 2) + 2400
     const vol = m.volume()
     const ratio = vol / analyticVol
     expect(ratio).toBeGreaterThan(0.99)

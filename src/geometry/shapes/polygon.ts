@@ -34,6 +34,7 @@ export const def: ShapeDef = {
     const poly = regularPolygon(sides, r, Math.PI / 2)
     const cs = contour(wasm, poly)
     const m = roundedPrism(wasm, cs, h, { top, bottom, style })
+    cs.delete() // roundedPrism does not consume its profile
     return applyMirror(fitToSize(m, size), params)
   },
 }

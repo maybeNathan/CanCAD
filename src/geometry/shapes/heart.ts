@@ -28,6 +28,7 @@ export const def: ShapeDef = {
     // Filleted path: build profile at final footprint size.
     const cs = contour(wasm, pts)
     const m = roundedPrism(wasm, cs, h, { top, bottom, style })
+    cs.delete() // roundedPrism does not consume its profile
     return applyMirror(fitToSize(m, size), params)
   },
 }

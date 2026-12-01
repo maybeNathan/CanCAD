@@ -64,6 +64,7 @@ export const def: ShapeDef = {
     // Filleted path: build profile at final footprint size.
     const cs = contour(wasm, teethPts)
     const gear = roundedPrism(wasm, cs, h, { top, bottom, style })
+    cs.delete() // roundedPrism does not consume its profile
 
     if (bore > 0) {
       const boreDiam = bore * w

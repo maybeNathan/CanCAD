@@ -4,6 +4,9 @@ import { initKernel, toBufferGeometry } from '../src/geometry/kernel'
 import { SHAPE_LIST } from '../src/geometry/shapes'
 import { def as gearDef } from '../src/geometry/shapes/gear'
 import { def as icosahedronDef } from '../src/geometry/shapes/icosahedron'
+import { def as screwDef } from '../src/geometry/shapes/screw'
+import { def as nutDef } from '../src/geometry/shapes/nut'
+import { def as springDef } from '../src/geometry/shapes/spring'
 
 let wasm: any
 
@@ -101,5 +104,70 @@ describe('icosahedron bbox', () => {
     const m = icosahedronDef.build(wasm, size, {})
     checkBbox(m, size)
     m.delete()
+  })
+})
+
+// ── Maker shape specifics ───────────────────────────────────────────
+
+describe('screw head comparison', () => {
+  it('head "none" has less volume than "hex"', () => {
+    const noHead = screwDef.build(wasm, [12, 12, 30], { head: 'none' })
+    const hexHead = screwDef.build(wasm, [12, 12, 30], { head: 'hex' })
+    expect(hexHead.volume()).toBeGreaterThan(noHead.volume())
+    noHead.delete()
+    hexHead.delete()
+  })
+
+  it('head "round" has less volume than "hex"', () => {
+    const roundHead = screwDef.build(wasm, [12, 12, 30], { head: 'round' })
+    const hexHead = screwDef.build(wasm, [12, 12, 30], { head: 'hex' })
+    // Round head (cylinder) has less volume than hex head (hex prism).
+    expect(hexHead.volume()).toBeGreaterThan(roundHead.volume())
+    roundHead.delete()
+    hexHead.delete()
+  })
+})
+
+describe('nut volume', () => {
+  it('nut volume < solid hex prism volume', () => {
+    const [w, d, h] = [16, 16, 7]
+    const nut = nutDef.build(wasm, [w, d, h], { threaded: false })
+    // Solid hex prism volume ≈ (3√3/2) × (w/2)² × h
+    const solidHexVol = (3 * Math.sqrt(3) / 2) * Math.pow(w / 2, 2) * h
+    expect(nut.volume()).toBeLessThan(solidHexVol)
+    nut.delete()
+  })
+})
+
+describe('spring build timing', () => {
+  it('builds in < 500 ms at default size', () => {
+    const start = Date.now()
+    const spring = springDef.build(wasm, [20, 20, 30], { turns: 5, wire: 0.12 })
+    const elapsed = Date.now() - start
+    expect(spring.isEmpty()).toBe(false)
+    spring.delete()
+    expect(elapsed).toBeLessThan(500)
+  })
+})
+
+describe('screw build timing', () => {
+  it('builds in < 500 ms at default size', () => {
+    const start = Date.now()
+    const screw = screwDef.build(wasm, [12, 12, 30], {})
+    const elapsed = Date.now() - start
+    expect(screw.isEmpty()).toBe(false)
+    screw.delete()
+    expect(elapsed).toBeLessThan(500)
+  })
+})
+
+describe('nut build timing', () => {
+  it('builds in < 500 ms at default size', () => {
+    const start = Date.now()
+    const nut = nutDef.build(wasm, [16, 16, 7], {})
+    const elapsed = Date.now() - start
+    expect(nut.isEmpty()).toBe(false)
+    nut.delete()
+    expect(elapsed).toBeLessThan(500)
   })
 })

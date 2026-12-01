@@ -6,7 +6,7 @@ import { SHAPES } from '../../geometry/shapes'
 import { FILLET_PARAMS } from '../../geometry/fillet'
 import { worldBBox } from '../../geometry/evaluate'
 import { rotateAboutCenter } from '../../viewport/pivot'
-import { getBrepApi } from '../../geometry/brepRouting'
+import { getBrepApi, retryBrepMesh } from '../../geometry/brepRouting'
 import { useBrepStore } from '../../geometry/brepStore'
 import { newId } from '../../model/ids'
 import type { EdgeRef, ShapeNode, GroupNode, Doc, ParamValue, FilletFeature, FilletEdges } from '../../model/types'
@@ -452,10 +452,10 @@ function FilletsSection({ node }: { node: ShapeNode | GroupNode }) {
       )}
 
       {pending > 0 && (
-        <div style={{ fontSize: 11, color: '#4a5568', padding: '2px 0' }}>computing fillets…</div>
-      )}
-      {error && (
-        <div style={{ fontSize: 11, color: '#e5484d', padding: '2px 0' }}>{error}</div>
+        <div className="bf-fillet-progress" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 0', fontSize: 11, color: '#4a5568' }}>
+          <span className="bf-spinner" aria-hidden="true" />
+          <span>Computing fillets…</span>
+        </div>
       )}
 
       {/* Existing fillets */}
@@ -494,6 +494,20 @@ function FilletsSection({ node }: { node: ShapeNode | GroupNode }) {
           </button>
         </div>
       ))}
+
+      {/* Error + Retry shown under the fillet list (node-level error state) */}
+      {error && (node.fillets ?? []).length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#e5484d', padding: '0 0 4px 2px' }}>
+          <span style={{ flex: 1 }}>{error}</span>
+          <button
+            className="bf-btn"
+            style={{ fontSize: 10, padding: '1px 8px' }}
+            onClick={() => retryBrepMesh(useStore.getState().doc, node.id)}
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Fillet draft panel, in the Inspector flow right under the FILLETS section. */}
       {draft && (

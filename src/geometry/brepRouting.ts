@@ -133,6 +133,16 @@ export function requestBrepMesh(doc: Doc, id: string): MeshAsset | null {
 }
 
 /**
+ * Retry a failed fillet build for node `id`: clear the stored error, drop the
+ * cached entry for its current subtree hash, and re-request the mesh.
+ */
+export function retryBrepMesh(doc: Doc, id: string): void {
+  useBrepStore.getState().setError(id, null)
+  meshes.delete(subtreeHash(doc, id))
+  requestBrepMesh(doc, id)
+}
+
+/**
  * Resolve once every node in `doc` that has fillets has a ready (cached) mesh.
  * Nodes currently building are awaited; nodes that failed resolve immediately
  * (their error is in brepStore.errors). Used by export before writing files.

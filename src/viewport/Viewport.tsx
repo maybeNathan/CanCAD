@@ -12,6 +12,7 @@ import { createHandles, groupWorldBBox } from './handles'
 import { createDropHandlers } from './drop'
 import { createViewCube, type ViewCubeHandle } from './ViewCube'
 import { createWorkplane } from './workplane'
+import { createRuler } from './ruler'
 import { THEME } from './scene'
 
 const BTN_STYLE: React.CSSProperties = {
@@ -51,6 +52,9 @@ export default function Viewport() {
     // priority over handles and selection while active.
     const workplane = createWorkplane(scene)
     ;(scene as any).workplaneApi = workplane
+    // Ruler tool (R): registered after workplane with capture=true so it wins
+    // over selection/handles when placing the origin.
+    const ruler = createRuler(scene)
     const dropHandlers = createDropHandlers(scene)
     const viewCube = createViewCube(scene, container)
     const containerEl = container
@@ -169,6 +173,7 @@ export default function Viewport() {
       keyboard.dispose()
       handles.dispose()
       workplane.dispose()
+      ruler.dispose()
       viewCube.dispose()
       containerEl.removeEventListener('dragover', dropHandlers.onDragOver)
       containerEl.removeEventListener('drop', dropHandlers.onDrop)

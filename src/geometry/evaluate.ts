@@ -124,40 +124,22 @@ function buildLocal(node: DocNode, doc: Doc, wasm: any): any {
 
   // Group: union of non-hole, non-hidden children (each transformed by its
   // local matrix) minus union of hole children (non-hidden). Hidden ignored.
-  //
-  // MEMORY RULE: manifold-3d union/subtract CONSUME their inputs (they delete
-  // them). The cached child manifolds must survive, so clone each child into a
-  // fresh manifold via ofMesh(getMesh()) before transforming and feeding it
-  // into the union/subtract.
   const solids: any[] = []
   const holes: any[] = []
-  const tempMeshes: any[] = []
   for (const cid of (node as GroupNode).children) {
     const child = doc.nodes[cid]
     if (!child || child.hidden) continue
-    const cached = evaluateLocal(doc, cid)
-    const mesh = cached.getMesh()
-    tempMeshes.push(mesh)
-    const childGeom = wasm.Manifold.ofMesh(mesh).transform(toManifoldMat(nodeLocalMatrix(child)))
+    const childGeom = evaluateLocal(doc, cid).transform(toManifoldMat(nodeLocalMatrix(child)))
     if (child.hole) holes.push(childGeom)
     else solids.push(childGeom)
   }
-  for (const m of tempMeshes) { try { m.delete() } catch { /* ignore */ } }
 
-  let result: any
-  if (solids.length > 0) {
-    result = ManifoldUnion(wasm, solids)
-    // ManifoldUnion returns list[0] unchanged for a single solid (kept); for
-    // multiple, union() has already consumed the inputs.
-  } else {
-    result = emptyManifold(wasm)
-  }
+  let result = emptyManifold(wasm)
+  if (solids.length > 0) result = ManifoldUnion(wasm, solids)
   if (holes.length > 0) {
     const holeUnion = ManifoldUnion(wasm, holes)
     result = result.subtract(holeUnion)
-    // subtract consumed holeUnion and result's inputs; delete the union result
-    // only if it was a separate object (not one of the hole clones kept above).
-    try { holeUnion.delete() } catch { /* consumed by subtract */ }
+    holeUnion.delete()
   }
   return result
 }

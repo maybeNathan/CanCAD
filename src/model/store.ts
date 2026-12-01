@@ -23,6 +23,34 @@ import {
 } from './ops'
 
 const HISTORY_CAP = 200
+const CLIPBOARD_KEY = 'boolforge:clipboard'
+
+// Feature-detect localStorage (node tests may not have it).
+function hasLocalStorage(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage !== null
+  } catch {
+    return false
+  }
+}
+
+function saveClipboard(clip: Clipboard): void {
+  if (hasLocalStorage()) {
+    try {
+      localStorage.setItem(CLIPBOARD_KEY, JSON.stringify(clip))
+    } catch { /* quota, etc. */ }
+  }
+}
+
+function loadClipboard(): Clipboard | null {
+  if (!hasLocalStorage()) return null
+  try {
+    const raw = localStorage.getItem(CLIPBOARD_KEY)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
 
 interface BBox {
   min: [number, number, number]
@@ -173,14 +201,20 @@ export const useStore = create<StoreState>((set, get) => {
 
     copy: () => {
       const s = get()
-      set({ clipboard: collectSubtree(s.doc, s.selection) })
+      const clip = collectSubtree(s.doc, s.selection)
+      saveClipboard(clip)
+      set({ clipboard: clip })
     },
 
     paste: () => {
       const s = get()
-      if (!s.clipboard) return
+      let clip = s.clipboard
+      if (!clip) {
+        clip = loadClipboard()
+        if (!clip) return
+      }
       const offset: [number, number, number] = [10 * (s.pasteCount + 1), 10 * (s.pasteCount + 1), 0]
-      const { doc, ids } = pasteSubtree(s.doc, s.clipboard, offset)
+      const { doc, ids } = pasteSubtree(s.doc, clip, offset)
       applyDoc(doc)
       set({ selection: ids, pasteCount: s.pasteCount + 1, lastDuplicate: null })
     },

@@ -5,8 +5,23 @@ import { useStore } from '../../model/store'
 import { SHAPES } from '../../geometry/shapes'
 import { worldBBox } from '../../geometry/evaluate'
 import { rotateAboutCenter } from '../../viewport/pivot'
-import type { ShapeNode, GroupNode, ShapeKind, ParamValue } from '../../model/types'
+import type { ShapeNode, GroupNode, Doc, ShapeKind, ParamValue, DocNode } from '../../model/types'
 import './panels.css'
+
+// Collect all descendant shape ids from a group (recursive).
+function collectDescendantShapeIds(doc: Doc, groupId: string): string[] {
+  const ids: string[] = []
+  const walk = (id: string): void => {
+    const n = doc.nodes[id]
+    if (!n) return
+    if (n.type === 'shape') ids.push(n.id)
+    else {
+      for (const cid of (n as GroupNode).children) walk(cid)
+    }
+  }
+  walk(groupId)
+  return ids
+}
 
 // 16 preset colors
 const PRESET_COLORS = [
@@ -247,8 +262,18 @@ function ShapeInspector({
 // ── Group Inspector ────────────────────────────────────────────────
 
 function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number }) {
+  const doc = useStore((s) => s.doc)
   const updateNode = useStore((s) => s.updateNode)
+  const updateNodes = useStore((s) => s.updateNodes)
+  const setHole = useStore((s) => s.setHole)
   const ungroup = useStore((s) => s.ungroup)
+
+  const [solidMode, setSolidMode] = useState<'solid' | 'hole'>(node.hole ? 'hole' : 'solid')
+  const [showPalette, setShowPalette] = useState(false)
+
+  useEffect(() => {
+    setSolidMode(node.hole ? 'hole' : 'solid')
+  }, [node.hole])
 
   const handlePosChange = (axis: 0 | 1 | 2, value: number) => {
     const newPos = [...node.transform.position] as [number, number, number]
@@ -261,6 +286,27 @@ function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number 
     newRot[axis] = value
     updateNode(node.id, { transform: { position: node.transform.position, rotation: newRot } })
   }
+
+  const handleToggleHole = useCallback(() => {
+    const newMode = solidMode === 'solid' ? 'hole' : 'solid'
+    setSolidMode(newMode)
+    setHole(newMode === 'hole')
+  }, [solidMode, setHole])
+
+  // Propagate color to all descendant shapes in one undo step.
+  const handleColorChange = useCallback((color: string) => {
+    const shapeIds = collectDescendantShapeIds(doc, node.id)
+    const patches: Record<string, { color: string }> = {}
+    for (const id of shapeIds) patches[id] = { color }
+    updateNodes(patches)
+    setShowPalette(false)
+  }, [doc, node.id, updateNodes])
+
+  // World bbox for the group.
+  const worldBb = worldBBox(doc, node.id)
+  const bboxW = worldBb.max[0] - worldBb.min[0]
+  const bboxD = worldBb.max[1] - worldBb.min[1]
+  const bboxH = worldBb.max[2] - worldBb.min[2]
 
   return (
     <div className="bf-panel" style={{ border: 'none', borderRadius: 0, height: '100%' }}>
@@ -277,6 +323,63 @@ function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number 
         <button className="bf-btn-icon" onClick={() => updateNode(node.id, { hidden: !node.hidden })} title={node.hidden ? 'Show' : 'Hide'}>
           {node.hidden ? EYE_OFF : EYE_ON}
         </button>
+      </div>
+
+      {/* Solid / Hole toggle */}
+      <div className="bf-solid-hole">
+        <button className={solidMode === 'solid' ? 'active' : ''} onClick={() => {
+          if (solidMode !== 'solid') { setSolidMode('solid'); setHole(false) }
+        }}>
+          <span style={{ width: 10, height: 10, borderRadius: '50%', background: node.color }} />
+          Solid
+        </button>
+        <button className={solidMode === 'hole' ? 'active' : ''} onClick={handleToggleHole}>
+          Hole
+        </button>
+      </div>
+
+      {/* Color */}
+      <div className="bf-color-row">
+        <button
+          className="bf-color-swatch"
+          style={{ background: node.color }}
+          onClick={() => setShowPalette(!showPalette)}
+        >
+          <input
+            type="color"
+            value={node.color}
+            onChange={(e) => handleColorChange(e.target.value)}
+          />
+        </button>
+        <span style={{ fontSize: '11px', color: '#888' }}>{node.color}</span>
+        {showPalette && (
+          <div className="bf-color-palette" style={{ position: 'absolute', background: '#fff', border: '1px solid #dde3ea', borderRadius: 6, padding: 6, zIndex: 100, boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
+            {PRESET_COLORS.map((c) => (
+              <button key={c} style={{ background: c }} onClick={() => handleColorChange(c)} />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* World bbox */}
+      <div className="bf-section">
+        <div className="bf-section-header">Size (mm)</div>
+        <div className="bf-field">
+          <span className="bf-field-label">W</span>
+          <input className="bf-input bf-input-sm" type="text" value={bboxW.toFixed(1)} readOnly style={{ color: '#888', cursor: 'default' }} />
+          <span className="bf-input-unit">mm</span>
+        </div>
+        <div className="bf-field">
+          <span className="bf-field-label">D</span>
+          <input className="bf-input bf-input-sm" type="text" value={bboxD.toFixed(1)} readOnly style={{ color: '#888', cursor: 'default' }} />
+          <span className="bf-input-unit">mm</span>
+        </div>
+        <div className="bf-field">
+          <span className="bf-field-label">H</span>
+          <input className="bf-input bf-input-sm" type="text" value={bboxH.toFixed(1)} readOnly style={{ color: '#888', cursor: 'default' }} />
+          <span className="bf-input-unit">mm</span>
+        </div>
+        <div style={{ fontSize: '10px', color: '#aaa', marginTop: 2 }}>drag handles to resize</div>
       </div>
 
       <div className="bf-section">
@@ -356,11 +459,46 @@ function MultiInspector({
     dropToWorkplane(bboxes)
   }
 
+  // Combined world bbox for all selected nodes.
+  let combMin: [number, number, number] = [Infinity, Infinity, Infinity]
+  let combMax: [number, number, number] = [-Infinity, -Infinity, -Infinity]
+  let hasBBox = false
+  for (const id of ids) {
+    try {
+      const bb = worldBBox(doc, id)
+      combMin = [Math.min(combMin[0], bb.min[0]), Math.min(combMin[1], bb.min[1]), Math.min(combMin[2], bb.min[2])]
+      combMax = [Math.max(combMax[0], bb.max[0]), Math.max(combMax[1], bb.max[1]), Math.max(combMax[2], bb.max[2])]
+      hasBBox = true
+    } catch { /* skip */ }
+  }
+
   return (
     <div className="bf-panel" style={{ border: 'none', borderRadius: 0, height: '100%' }}>
       <div className="bf-section">
         <div className="bf-section-header">{ids.length} objects selected</div>
       </div>
+
+      {/* Combined bbox */}
+      {hasBBox && (
+        <div className="bf-section">
+          <div className="bf-section-header">Combined size (mm)</div>
+          <div className="bf-field">
+            <span className="bf-field-label">W</span>
+            <input className="bf-input bf-input-sm" type="text" value={(combMax[0] - combMin[0]).toFixed(1)} readOnly style={{ color: '#888', cursor: 'default' }} />
+            <span className="bf-input-unit">mm</span>
+          </div>
+          <div className="bf-field">
+            <span className="bf-field-label">D</span>
+            <input className="bf-input bf-input-sm" type="text" value={(combMax[1] - combMin[1]).toFixed(1)} readOnly style={{ color: '#888', cursor: 'default' }} />
+            <span className="bf-input-unit">mm</span>
+          </div>
+          <div className="bf-field">
+            <span className="bf-field-label">H</span>
+            <input className="bf-input bf-input-sm" type="text" value={(combMax[2] - combMin[2]).toFixed(1)} readOnly style={{ color: '#888', cursor: 'default' }} />
+            <span className="bf-input-unit">mm</span>
+          </div>
+        </div>
+      )}
 
       {/* Solid / Hole */}
       <div className="bf-solid-hole">

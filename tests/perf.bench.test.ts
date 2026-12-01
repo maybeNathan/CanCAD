@@ -1,10 +1,10 @@
-// BoolForge performance benchmarks — before/after evaluation optimisations.
-// Each scenario times a cold evaluation (clearEvalCache first) and a warm
-// re-evaluation after a small change. Prints a table with timings and asserts
-// generous upper bounds.
+// BoolForge performance benchmarks — honest timings.
+// manifold-3d evaluates lazily, so every benchmark forces the result by calling
+// .volume() on what evaluateWorld returns, then .delete() it.
+// Prints a table with timings and asserts generous upper bounds.
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 import { initKernel } from '../src/geometry/kernel'
-import { clearEvalCache, evaluateLocal, evaluateWorld, worldBBox, evalCacheStats } from '../src/geometry/evaluate'
+import { clearEvalCache, evaluateWorld, worldBBox, evalCacheStats } from '../src/geometry/evaluate'
 import {
   updateNode as opUpdateNode,
   duplicateNodes,
@@ -87,6 +87,16 @@ function bench(fn: () => void, n: number): [number, number] {
   return [mean, times.reduce((a, b) => a + b, 0)]
 }
 
+/** Evaluate a node and force manifold evaluation by calling .volume(). */
+function evaluateAndForce(doc: Doc, id: string): void {
+  const m = evaluateWorld(doc, id)
+  try {
+    m.volume()
+  } finally {
+    m.delete()
+  }
+}
+
 // ── scenario A: 150 top-level shapes ─────────────────────────────────────────
 
 describe('perf: 150 top-level shapes', () => {
@@ -109,7 +119,7 @@ describe('perf: 150 top-level shapes', () => {
   it('cold evaluateWorld for all 150 nodes', () => {
     clearEvalCache()
     const [mean, total] = bench(() => {
-      for (const id of ids) evaluateWorld(doc, id)
+      for (const id of ids) evaluateAndForce(doc, id)
     }, 1)
     console.log(`  cold 150 evaluateWorld: ${total.toFixed(1)} ms total, ${mean.toFixed(2)} ms avg`)
     expect(total).toBeLessThan(5000) // generous: 5 s for 150 shapes
@@ -121,9 +131,9 @@ describe('perf: 150 top-level shapes', () => {
     const warmDoc = makeDoc({ ...doc.nodes, n0: n }, ids)
     clearEvalCache()
     // First cold eval of n0
-    evaluateWorld(warmDoc, 'n0')
+    evaluateAndForce(warmDoc, 'n0')
     // Now re-evaluate — should hit cache
-    const [mean] = bench(() => evaluateWorld(warmDoc, 'n0'), 100)
+    const [mean] = bench(() => evaluateAndForce(warmDoc, 'n0'), 100)
     console.log(`  warm single evaluateWorld: ${mean.toFixed(3)} ms avg`)
     expect(mean).toBeLessThan(5) // < 5 ms for cached hit
   })
@@ -161,7 +171,7 @@ describe('perf: pegboard (plate + 100 holes)', () => {
 
   it('cold evaluateWorld(group)', () => {
     clearEvalCache()
-    const [mean, total] = bench(() => evaluateWorld(doc, groupId), 1)
+    const [mean, total] = bench(() => evaluateAndForce(doc, groupId), 1)
     console.log(`  cold pegboard: ${total.toFixed(1)} ms`)
     expect(total).toBeLessThan(10000) // generous: 10 s
   })
@@ -174,14 +184,14 @@ describe('perf: pegboard (plate + 100 holes)', () => {
     })
     const warmDoc = makeDoc({ ...doc.nodes, [holeIds[0]]: moved }, [groupId])
     // Cold first
-    evaluateWorld(warmDoc, groupId)
+    evaluateAndForce(warmDoc, groupId)
     // Now warm: move the hole again by another 1 mm
     const moved2 = shape(holeIds[0], 'cylinder', [4, 4, 10], {
       hole: true,
       position: [(-90 + 2), -90, 0],
     })
     const warmDoc2 = makeDoc({ ...warmDoc.nodes, [holeIds[0]]: moved2 }, [groupId])
-    const [mean] = bench(() => evaluateWorld(warmDoc2, groupId), 10)
+    const [mean] = bench(() => evaluateAndForce(warmDoc2, groupId), 10)
     console.log(`  warm pegboard (1 hole moved): ${mean.toFixed(3)} ms avg`)
     // Without per-child transform cache this rebuilds all 100 child geometries.
     // With it, only the moved hole's transform changes.
@@ -224,7 +234,7 @@ describe('perf: nested groups 4 deep × 5', () => {
 
   it('cold evaluateWorld(root)', () => {
     clearEvalCache()
-    const [mean, total] = bench(() => evaluateWorld(doc, rootId), 1)
+    const [mean, total] = bench(() => evaluateAndForce(doc, rootId), 1)
     console.log(`  cold 625-leaf nested: ${total.toFixed(1)} ms`)
     expect(total).toBeLessThan(15000) // generous: 15 s
   })
@@ -234,8 +244,8 @@ describe('perf: nested groups 4 deep × 5', () => {
     const leafId = Object.keys(doc.nodes).find((id) => doc.nodes[id].type === 'shape')!
     const leaf = shape(leafId, 'box', [5, 5, 5], { position: [100, 0, 0] })
     const warmDoc = makeDoc({ ...doc.nodes, [leafId]: leaf }, [rootId])
-    evaluateWorld(warmDoc, rootId) // cold
-    const [mean] = bench(() => evaluateWorld(warmDoc, rootId), 10)
+    evaluateAndForce(warmDoc, rootId) // cold
+    const [mean] = bench(() => evaluateAndForce(warmDoc, rootId), 10)
     console.log(`  warm 625-leaf (1 leaf moved): ${mean.toFixed(3)} ms avg`)
     expect(mean).toBeLessThan(100)
   })
@@ -269,7 +279,7 @@ describe('perf: drag simulation (60 updates)', () => {
         ids,
       )
       const t0 = performance.now()
-      evaluateWorld(newDoc, targetId)
+      evaluateAndForce(newDoc, targetId)
       totalMs += performance.now() - t0
     }
     const avg = totalMs / 60
@@ -307,7 +317,7 @@ describe('memory: cache bounded after repeated updates', () => {
   it('200 warm updates keep cache bounded', () => {
     clearEvalCache()
     // First cold eval
-    evaluateWorld(doc, groupId)
+    evaluateAndForce(doc, groupId)
     let cacheSize = evalCacheStats().entries
     console.log(`  initial cache entries: ${cacheSize}`)
 
@@ -318,7 +328,7 @@ describe('memory: cache bounded after repeated updates', () => {
         position: [(-90 + step + 1), -90, 0],
       })
       const warmDoc = makeDoc({ ...doc.nodes, [holeIds[0]]: moved }, [groupId])
-      evaluateWorld(warmDoc, groupId)
+      evaluateAndForce(warmDoc, groupId)
     }
     cacheSize = evalCacheStats().entries
     console.log(`  cache after 200 warm updates: ${cacheSize} entries`)

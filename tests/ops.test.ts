@@ -494,6 +494,37 @@ describe('collectSubtree / pasteSubtree', () => {
     expect(d.nodes[ids[0]].transform.position).toEqual([6, 2, 3])
     expect(d.rootOrder).toEqual(['a', ids[0]])
   })
+
+  it('collectSubtree gathers mesh assets; pasteSubtree merges them into target doc', () => {
+    const meshNode: ShapeNode = {
+      id: 'm', name: 'Mesh', parentId: null, type: 'shape', kind: 'mesh',
+      size: [20, 20, 20],
+      params: { assetId: 'asset1' },
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#e8562a', hole: false, hidden: false, locked: false,
+    }
+    const doc: Doc = {
+      version: 2, name: 'test',
+      nodes: { m: meshNode },
+      rootOrder: ['m'],
+      assets: { asset1: { name: 'myMesh', positions: [0, 0, 0, 1, 0, 0], indices: [0, 1, 2] } },
+      settings: { gridStep: 1, rotateStep: 15, snapEnabled: true, workplaneSize: [200, 200] },
+    }
+    const clip = collectSubtree(doc, ['m'])
+    expect(clip.assets).toHaveProperty('asset1')
+    expect(clip.assets.asset1.name).toBe('myMesh')
+
+    // Paste into a doc that already has an asset with the same id (should keep existing).
+    const target: Doc = {
+      version: 2, name: 'target',
+      nodes: {}, rootOrder: [],
+      assets: { asset1: { name: 'existing', positions: [1], indices: [0] } },
+      settings: { gridStep: 1, rotateStep: 15, snapEnabled: true, workplaneSize: [200, 200] },
+    }
+    const { doc: d } = pasteSubtree(target, clip, [0, 0, 0])
+    // Existing asset should be preserved (prefers target).
+    expect(d.assets.asset1.name).toBe('existing')
+  })
 })
 
 describe('getChildren', () => {

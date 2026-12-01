@@ -7,6 +7,7 @@ import type {
   Doc,
   DocNode,
   GroupNode,
+  MeshAsset,
   ParamValue,
   ShapeKind,
   ShapeNode,
@@ -134,19 +135,32 @@ export function getChildren(doc: Doc, parentId: string | null): string[] {
 export interface Clipboard {
   nodes: Record<string, DocNode>
   roots: string[]
+  // Mesh assets referenced by mesh nodes in the clipboard.
+  assets: Record<string, MeshAsset>
 }
 
 // Deep copy of nodes + all descendants (for the clipboard).
+// Also collects mesh assets referenced by any mesh node in the subtree.
 export function collectSubtree(doc: Doc, ids: string[]): Clipboard {
   const nodes: Record<string, DocNode> = {}
   const seen = new Set<string>()
   const roots: string[] = []
+  const assets: Record<string, MeshAsset> = {}
+  const collectAsset = (node: DocNode): void => {
+    if (node.type === 'shape' && node.kind === 'mesh') {
+      const assetId = (node as ShapeNode).params.assetId
+      if (typeof assetId === 'string' && doc.assets[assetId]) {
+        assets[assetId] = doc.assets[assetId]
+      }
+    }
+  }
   const walk = (id: string): void => {
     if (seen.has(id)) return
     const n = doc.nodes[id]
     if (!n) return
     seen.add(id)
     nodes[id] = structuredClone(n)
+    collectAsset(n)
     if (n.type === 'group') {
       for (const cid of n.children) walk(cid)
     }
@@ -156,7 +170,7 @@ export function collectSubtree(doc: Doc, ids: string[]): Clipboard {
     walk(id)
     roots.push(id)
   }
-  return { nodes, roots }
+  return { nodes, roots, assets }
 }
 
 // ---------- mutations ----------
@@ -572,9 +586,10 @@ export function dropToWorkplane(doc: Doc, ids: string[], bboxes: Record<string, 
 
 // Inserts clipboard copies with fresh ids at top level, offset from origin.
 // Identity-preserving: only existing top-level parents that need rootOrder updates.
+// Also merges clipboard mesh assets into the target doc (preferring existing).
 export function pasteSubtree(doc: Doc, clip: Clipboard, offset: Vec3 = [0, 0, 0]): { doc: Doc; ids: string[] } {
   // pasteSubtree adds new nodes at top level — no existing nodes need new identity.
-  const d = { ...doc, nodes: { ...doc.nodes }, rootOrder: [...doc.rootOrder] }
+  const d = { ...doc, nodes: { ...doc.nodes }, rootOrder: [...doc.rootOrder], assets: { ...clip.assets, ...doc.assets } }
   const map: Record<string, string> = {}
   for (const rid of clip.roots) {
     const src = clip.nodes[rid]

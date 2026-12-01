@@ -139,7 +139,8 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
   const stopKey = (e: KeyboardEvent): void => {
     if (document.activeElement === inputEl) e.stopPropagation()
   }
-  window.addEventListener('keydown', stopKey, true)
+  // (no window capture listener: stopping propagation there kept keys from ever reaching inputEl;
+  //  keyboard.ts already ignores keys typed into inputs)
 
   // ---------- World → canvas-relative screen projection ----------
   const project = (v: THREE.Vector3): [number, number] | null => {
@@ -261,10 +262,10 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
 
     const O = origin
     // Nearest edges along X and Y.
-    const xNearest = bb.min[0] >= O.x ? bb.min[0] : bb.max[0]
-    const yNearest = bb.min[1] >= O.y ? bb.min[1] : bb.max[1]
-    const distX = Math.abs(xNearest - O.x)
-    const distY = Math.abs(yNearest - O.y)
+    const xNearest = bb.min[0] // Tinkercad: measure to the object's min edge (signed)
+    const yNearest = bb.min[1]
+    const distX = xNearest - O.x
+    const distY = yNearest - O.y
     const zCenter = (bb.min[2] + bb.max[2]) / 2
 
     // Dimension lines.
@@ -314,19 +315,15 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
     const node = store.doc.nodes[id]
     if (!node || node.type !== 'shape') return
 
-    // X distance → move object in X so its nearest edge is at origin.x ± v.
+    // X distance (signed, ruler origin → object's min X edge); editing moves the object.
     bindLabel(labelX, () => {
       const O = origin!
       const bb = worldBBox(store.doc, id)
-      const xN = bb.min[0] >= O.x ? bb.min[0] : bb.max[0]
-      return Math.abs(xN - O.x)
+      return bb.min[0] - O.x
     }, (v) => {
       const O = origin!
       const bb = worldBBox(store.doc, id)
-      const xN = bb.min[0] >= O.x ? bb.min[0] : bb.max[0]
-      const sign = xN >= O.x ? 1 : -1
-      const target = O.x + sign * v
-      const shift = target - xN
+      const shift = (O.x + v) - bb.min[0]
       applyPatch({ position: [node.transform.position[0] + shift, node.transform.position[1], node.transform.position[2]] })
     })
 
@@ -334,15 +331,11 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
     bindLabel(labelY, () => {
       const O = origin!
       const bb = worldBBox(store.doc, id)
-      const yN = bb.min[1] >= O.y ? bb.min[1] : bb.max[1]
-      return Math.abs(yN - O.y)
+      return bb.min[1] - O.y
     }, (v) => {
       const O = origin!
       const bb = worldBBox(store.doc, id)
-      const yN = bb.min[1] >= O.y ? bb.min[1] : bb.max[1]
-      const sign = yN >= O.y ? 1 : -1
-      const target = O.y + sign * v
-      const shift = target - yN
+      const shift = (O.y + v) - bb.min[1]
       applyPatch({ position: [node.transform.position[0], node.transform.position[1] + shift, node.transform.position[2]] })
     })
 
@@ -385,7 +378,7 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
   // Refresh when the selection or doc changes.
   let unsub: (() => void) | null = null
   if (useStore.subscribe) {
-    unsub = useStore.subscribe(() => { if (origin) refresh() })
+    unsub = useStore.subscribe(() => { bindLabels(); if (origin) refresh() }) // rebind: label closures capture the current selection + doc
   }
 
   const setActive = (v: boolean): void => {
@@ -415,7 +408,6 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
     disposed = true
     canvas.removeEventListener('pointerdown', onPointerDown, true)
     canvas.removeEventListener('pointerup', onPointerUp, true)
-    window.removeEventListener('keydown', stopKey, true)
     if (unsub) unsub()
     for (const l of labels) l.remove()
     inputDiv.remove()

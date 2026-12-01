@@ -591,7 +591,7 @@ export function distributeNodes(
     .filter((id) => doc.nodes[id] && bboxes[id])
     .map((id) => ({ id, b: bboxes[id], center: (bboxes[id].min[axis] + bboxes[id].max[axis]) / 2 }))
   if (items.length < 3) return doc
-  const sorted = [...items].sort((a, b) => a.center - b.center)
+  const sorted = [...items].sort((p, q) => p.center - q.center)
   const first = sorted[0]
   const last = sorted[sorted.length - 1]
   const touched = new Set(sorted.map((it) => it.id))
@@ -607,12 +607,18 @@ export function distributeNodes(
     let totalWidth = 0
     for (const it of sorted) totalWidth += it.b.max[axis] - it.b.min[axis]
     const gap = (last.b.max[axis] - first.b.min[axis] - totalWidth) / (sorted.length - 1)
-    let curMax = first.b.max[axis] + gap
-    for (let i = 1; i < sorted.length; i++) {
+    // Chain centers so the empty space between every consecutive pair is
+    // exactly `gap`. Track each node's *moved* center (the first stays at its
+    // original center) so the chain accumulates correctly.
+    const centers = sorted.map((it) => it.center)
+    for (let i = 1; i < sorted.length - 1; i++) {
       const it = sorted[i]
-      const delta = curMax - it.b.max[axis]
+      const prevW = sorted[i - 1].b.max[axis] - sorted[i - 1].b.min[axis]
+      const w = it.b.max[axis] - it.b.min[axis]
+      const targetCenter = centers[i - 1] + (prevW + w) / 2 + gap
+      const delta = targetCenter - it.center
       d.nodes[it.id].transform.position[axis] = round3(d.nodes[it.id].transform.position[axis] + delta)
-      curMax += gap + (it.b.max[axis] - it.b.min[axis])
+      centers[i] = it.center + delta // moved center for the next link
     }
   }
   return d

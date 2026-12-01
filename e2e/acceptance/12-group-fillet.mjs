@@ -16,17 +16,13 @@ export default async (page) => {
   // ── Build the group: box 40×40×15 centered (5,0), hole cylinder 15 dia × 30 at (10,0,-5) ──
   await page.evaluate(() => {
     const st = window.__bf.getState()
-    const mk = (kind, name, size, pos, hole) => ({
-      id: `n_${kind}`, name, type: 'shape', kind, parentId: null,
-      transform: { position: pos, rotation: [0, 0, 0] },
-      color: hole ? '#94a3b8' : '#2d6cdf', hole, hidden: false, locked: false,
-      size, params: {},
-    })
-    const box = mk('box', 'Box 1', [40, 40, 15], [5, 0, 0], false)
-    const cyl = mk('cylinder', 'Cylinder 1', [15, 15, 30], [10, 0, -5], true)
-    st.updateNode('n_box', box)
-    st.updateNode('n_cyl', cyl)
-    st.group(['n_box', 'n_cyl'])
+    st.newDoc()
+    // Add via the store (like the UI quick-add buttons) — addShape creates the node with a fresh id.
+    const boxId = st.addShape({ kind: 'box', name: 'Box 1', size: [40, 40, 15], transform: { position: [5, 0, 0], rotation: [0, 0, 0] }, hole: false })
+    const cylId = st.addShape({ kind: 'cylinder', name: 'Cylinder 1', size: [15, 15, 30], transform: { position: [10, 0, -5], rotation: [0, 0, 0] }, hole: true })
+    // group() groups the current selection.
+    st.select([boxId, cylId])
+    st.group()
   })
   const state1 = await page.evaluate(() => window.__bf.getState())
   const groupId = state1.doc.rootOrder.find((id) => state1.doc.nodes[id]?.type === 'group')
@@ -59,7 +55,7 @@ export default async (page) => {
   console.log(`group picker: ${pick.edgeCount} edges on combined geometry`)
 
   // ── Pick the hole's TOP circular rim edge: nearest world mid to (17.5, 0, 15) ──
-  const info = await page.evaluate(() => {
+  const info = await page.evaluate((targetX) => {
     const d = window.__bf.debugEdgePick()
     const cam = window.__bf.viewportScene.camera
     const cv = window.__bf.viewportScene.canvas
@@ -77,7 +73,7 @@ export default async (page) => {
       let cy = PJ[1]*x + PJ[5]*y + PJ[9]*z + PJ[13]*w
       return [((cx / w + 1) / 2) * rect.width, ((1 - cy / w) / 2) * rect.height]
     }
-    const [tx, ty] = project([TARGET_X, 0, 15])
+    const [tx, ty] = project([targetX, 0, 15])
     let best = -1, bestD = Infinity
     d.edges.forEach((e) => {
       const [sx, sy] = project(e.worldMid)
@@ -86,7 +82,7 @@ export default async (page) => {
     })
     window.__bf.debugEdgePick([best])
     return { best, screenDist: bestD }
-  })
+  }, TARGET_X)
   const sel = await page.evaluate(() => window.__bf.debugEdgePick().selected)
   if (sel.length !== 1 || sel[0] !== info.best) throw new Error(`edge pick failed: ${JSON.stringify({ sel, best: info.best })}`)
   console.log(`picked group edge #${info.best} (screen dist ${Math.round(info.screenDist)} px) → hole top rim`)

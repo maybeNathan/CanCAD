@@ -344,6 +344,9 @@ function FilletsSection({ node }: { node: ShapeNode | GroupNode }) {
   const unsupported = !api || (support !== null && support.ok === false)
 
   const startPick = useCallback(async () => {
+    // Close any picker still open from a previous apply (applyDraft keeps it
+    // open for the edit flow); start fresh.
+    ;(window as any).__bf?.stopEdgePick?.()
     // Show the panel right away: pick edges in the viewport OR use a quick-select button.
     setDraft({ edges: { kind: 'refs', refs: [] }, radius: 1, style: 'round' })
     const started = await (window as any).__bf?.startEdgePick?.(node.id)

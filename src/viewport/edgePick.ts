@@ -324,6 +324,8 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
       state.selected = new Set(select)
       applyColors()
       scene.requestRender()
+      // Live update so the Inspector's draft panel shows the programmatic selection.
+      ;(window as any).__bf?.onEdgePickChange?.(getPickedRefs())
     }
     return {
       active: true,

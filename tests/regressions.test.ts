@@ -98,3 +98,24 @@ describe('group cache invalidation (child edits must rebuild the group)', () => 
     expect(vol(hidden, gid)).toBeGreaterThan(v0 + 100)
   })
 })
+
+import { writeZip } from '../src/io/zip'
+
+describe('zip writer layout (local header was 29 bytes — missing compression method)', () => {
+  it('produces APPNOTE-conformant headers', () => {
+    const data = new TextEncoder().encode('hello')
+    const z = writeZip([{ name: '3D/3dmodel.model', data }, { name: 'b.txt', data }])
+    const v = new DataView(z.buffer, z.byteOffset, z.byteLength)
+    expect(v.getUint32(0, true)).toBe(0x04034b50)
+    expect(v.getUint16(8, true)).toBe(0) // method: store
+    expect(v.getUint16(26, true)).toBe('3D/3dmodel.model'.length)
+    expect(new TextDecoder().decode(z.slice(30, 46))).toBe('3D/3dmodel.model')
+    expect(new TextDecoder().decode(z.slice(46, 51))).toBe('hello')
+    const eocd = z.length - 22
+    expect(v.getUint32(eocd, true)).toBe(0x06054b50)
+    expect(v.getUint16(eocd + 10, true)).toBe(2)
+    const cd = v.getUint32(eocd + 16, true)
+    expect(v.getUint32(cd, true)).toBe(0x02014b50)
+    expect(v.getUint32(cd + 42, true)).toBe(0) // first local header offset
+  })
+})

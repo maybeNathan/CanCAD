@@ -35,158 +35,65 @@ interface ZipEntry {
   data: Uint8Array
 }
 
-function writeUint16(view: DataView, offset: number, value: number): void {
-  view.setUint16(offset, value, true) // little-endian
-}
-
-function writeUint32(view: DataView, offset: number, value: number): void {
-  view.setUint32(offset, value, true)
-}
-
 /**
- * Build a STORE-only (uncompressed) ZIP archive from the given entries.
- * Returns a Uint8Array suitable for writing to disk or streaming.
+ * Build a STORE-only (uncompressed) ZIP archive (APPNOTE 6.3: 30-byte local headers,
+ * 46-byte central directory records, 22-byte end record). Returns the archive bytes.
  */
 export function writeZip(entries: ZipEntry[]): Uint8Array {
-  // First pass: compute offsets and sizes.
-  const centralDirs: {
-    name: string
-    data: Uint8Array
-    crc: number
-    compressedSize: number
-    uncompressedSize: number
-    nameOffset: number
-  }[] = []
-
-  let offset = 0
-  for (const entry of entries) {
-    const nameBytes = new TextEncoder().encode(entry.name)
-    const crc = crc32(entry.data)
-    const compressedSize = entry.data.length
-    const uncompressedSize = entry.data.length
-
-    centralDirs.push({
-      name: entry.name,
-      data: entry.data,
-      crc,
-      compressedSize,
-      uncompressedSize,
-      nameOffset: offset,
-    })
-
-    // Local file header (30 bytes) + name + data
-    offset += 30 + nameBytes.length + entry.data.length
+  const enc = new TextEncoder()
+  const files = entries.map((e) => ({ name: enc.encode(e.name), data: e.data, crc: crc32(e.data) }))
+  const localSize = files.reduce((n, f) => n + 30 + f.name.length + f.data.length, 0)
+  const centralSize = files.reduce((n, f) => n + 46 + f.name.length, 0)
+  const out = new Uint8Array(localSize + centralSize + 22)
+  const v = new DataView(out.buffer)
+  const offsets: number[] = []
+  let p = 0
+  for (const f of files) {
+    offsets.push(p)
+    v.setUint32(p, 0x04034b50, true) // local file header signature
+    v.setUint16(p + 4, 20, true) // version needed
+    v.setUint16(p + 6, 0x0800, true) // flags: UTF-8 names
+    v.setUint16(p + 8, 0, true) // method: store
+    v.setUint16(p + 10, 0, true) // mod time
+    v.setUint16(p + 12, 0x21, true) // mod date (1980-01-01)
+    v.setUint32(p + 14, f.crc, true)
+    v.setUint32(p + 18, f.data.length, true) // compressed size
+    v.setUint32(p + 22, f.data.length, true) // uncompressed size
+    v.setUint16(p + 26, f.name.length, true)
+    v.setUint16(p + 28, 0, true) // extra length
+    out.set(f.name, p + 30)
+    out.set(f.data, p + 30 + f.name.length)
+    p += 30 + f.name.length + f.data.length
   }
-
-  // Central directory starts after all local entries.
-  const cdOffset = offset
-  let cdSize = 0
-  for (const cd of centralDirs) {
-    cdSize += 46 + cd.name.length // central directory entry size
-  }
-
-  // Total buffer size.
-  const totalSize = offset + cdSize + 22
-
-  const buffer = new Uint8Array(totalSize)
-  const view = new DataView(buffer.buffer)
-
-  // Second pass: write local file headers + data.
-  let pos = 0
-  for (const cd of centralDirs) {
-    const nameBytes = new TextEncoder().encode(cd.name)
-
-    // Local file header signature
-    writeUint32(view, pos, 0x04034b50)
-    pos += 4
-    writeUint16(view, pos, 20) // version needed (2.0)
-    pos += 2
-    writeUint16(view, pos, 0) // flags (no compression)
-    pos += 2
-    writeUint16(view, pos, 0) // mod time
-    pos += 2
-    writeUint16(view, pos, 0) // mod date
-    pos += 2
-    writeUint32(view, pos, cd.crc)
-    pos += 4
-    writeUint32(view, pos, cd.compressedSize)
-    pos += 4
-    writeUint32(view, pos, cd.uncompressedSize)
-    pos += 4
-    writeUint16(view, pos, nameBytes.length)
-    pos += 2
-    writeUint16(view, pos, 0) // extra field length
-    pos += 2
-
-    // File name
-    buffer.set(nameBytes, pos)
-    pos += nameBytes.length
-
-    // File data
-    buffer.set(cd.data, pos)
-    pos += cd.compressedSize
-  }
-
-  // Central directory.
-  for (const cd of centralDirs) {
-    const nameBytes = new TextEncoder().encode(cd.name)
-
-    writeUint32(view, pos, 0x02014b50) // central dir signature
-    pos += 4
-    writeUint16(view, pos, 20) // version made by
-    pos += 2
-    writeUint16(view, pos, 20) // version needed
-    pos += 2
-    writeUint16(view, pos, 0) // flags
-    pos += 2
-    writeUint16(view, pos, 0) // compression (store)
-    pos += 2
-    writeUint16(view, pos, 0) // mod time
-    pos += 2
-    writeUint16(view, pos, 0) // mod date
-    pos += 2
-    writeUint32(view, pos, cd.crc)
-    pos += 4
-    writeUint32(view, pos, cd.compressedSize)
-    pos += 4
-    writeUint32(view, pos, cd.uncompressedSize)
-    pos += 4
-    writeUint16(view, pos, nameBytes.length)
-    pos += 2
-    writeUint16(view, pos, 0) // extra field length
-    pos += 2
-    writeUint16(view, pos, 0) // file comment length
-    pos += 2
-    writeUint16(view, pos, 0) // disk number start
-    pos += 2
-    writeUint16(view, pos, 0) // internal attrs
-    pos += 2
-    writeUint32(view, pos, 0) // external attrs
-    pos += 4
-    writeUint32(view, pos, cd.nameOffset)
-    pos += 4
-
-    buffer.set(nameBytes, pos)
-    pos += nameBytes.length
-  }
-
-  // End of central directory record.
-  writeUint32(view, pos, 0x06054b50)
-  pos += 4
-  writeUint16(view, pos, 0) // disk number
-  pos += 2
-  writeUint16(view, pos, 0) // disk with central dir
-  pos += 2
-  writeUint16(view, pos, centralDirs.length)
-  pos += 2
-  writeUint16(view, pos, centralDirs.length)
-  pos += 2
-  writeUint32(view, pos, cdSize)
-  pos += 4
-  writeUint32(view, pos, cdOffset)
-  pos += 4
-  writeUint16(view, pos, 0) // comment length
-  pos += 2
-
-  return buffer
+  const cdStart = p
+  files.forEach((f, i) => {
+    v.setUint32(p, 0x02014b50, true) // central directory signature
+    v.setUint16(p + 4, 20, true) // version made by
+    v.setUint16(p + 6, 20, true) // version needed
+    v.setUint16(p + 8, 0x0800, true) // flags
+    v.setUint16(p + 10, 0, true) // method
+    v.setUint16(p + 12, 0, true) // time
+    v.setUint16(p + 14, 0x21, true) // date
+    v.setUint32(p + 16, f.crc, true)
+    v.setUint32(p + 20, f.data.length, true)
+    v.setUint32(p + 24, f.data.length, true)
+    v.setUint16(p + 28, f.name.length, true)
+    v.setUint16(p + 30, 0, true) // extra
+    v.setUint16(p + 32, 0, true) // comment
+    v.setUint16(p + 34, 0, true) // disk number
+    v.setUint16(p + 36, 0, true) // internal attrs
+    v.setUint32(p + 38, 0, true) // external attrs
+    v.setUint32(p + 42, offsets[i], true) // local header offset
+    out.set(f.name, p + 46)
+    p += 46 + f.name.length
+  })
+  v.setUint32(p, 0x06054b50, true) // end of central directory
+  v.setUint16(p + 4, 0, true)
+  v.setUint16(p + 6, 0, true)
+  v.setUint16(p + 8, files.length, true)
+  v.setUint16(p + 10, files.length, true)
+  v.setUint32(p + 12, p - cdStart, true) // central directory size
+  v.setUint32(p + 16, cdStart, true) // central directory offset
+  v.setUint16(p + 20, 0, true) // comment length
+  return out
 }

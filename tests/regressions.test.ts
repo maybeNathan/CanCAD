@@ -64,3 +64,37 @@ describe('SVG import geometry (was producing an empty mesh)', () => {
     expect(volumeOf(asset)).toBeCloseTo(2 * 100 * k * k * 2, 3)
   })
 })
+
+import { evaluateWorld, clearEvalCache } from '../src/geometry/evaluate'
+import { emptyDoc } from '../src/model/types'
+import { addShape, groupNodes, updateNode } from '../src/model/ops'
+
+describe('group cache invalidation (child edits must rebuild the group)', () => {
+  const setup = () => {
+    clearEvalCache()
+    let doc = emptyDoc()
+    const a = addShape(doc, { kind: 'box', size: [20, 20, 20], params: {}, color: '#f00' }); doc = a.doc
+    const b = addShape(doc, { kind: 'cylinder', size: [10, 10, 30], params: {}, color: '#0f0', hole: true }); doc = b.doc
+    const g = groupNodes(doc, [a.id, b.id])
+    return { doc: g.doc, gid: g.id, holeId: b.id }
+  }
+  const vol = (doc: any, id: string) => evaluateWorld(doc, id).volume()
+  it('moving a hole child inside the group changes the group geometry', () => {
+    const { doc, gid, holeId } = setup()
+    const v0 = vol(doc, gid)
+    const moved = updateNode(doc, holeId, { transform: { position: [40, 0, 0], rotation: [0, 0, 0] } } as any)
+    expect(vol(moved, gid)).toBeGreaterThan(v0 + 100) // hole no longer cuts the box
+  })
+  it('toggling a child from hole to solid changes the group geometry', () => {
+    const { doc, gid, holeId } = setup()
+    const v0 = vol(doc, gid)
+    const solid = updateNode(doc, holeId, { hole: false } as any)
+    expect(vol(solid, gid)).toBeGreaterThan(v0 + 100)
+  })
+  it('hiding a child changes the group geometry', () => {
+    const { doc, gid, holeId } = setup()
+    const v0 = vol(doc, gid)
+    const hidden = updateNode(doc, holeId, { hidden: true } as any)
+    expect(vol(hidden, gid)).toBeGreaterThan(v0 + 100)
+  })
+})

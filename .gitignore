@@ -5,3 +5,4 @@ rust-csg/target/
 *.log
 shots/
 .orchestra/*.json
+.e2e-logs-*

@@ -5,53 +5,38 @@ import type { Doc } from '../model/types'
 export const meta = {
   id: 'halfPipe',
   title: 'Skate Half Pipe',
-  description: 'U-channel half pipe with side decks and a railing — a classic skate ramp.',
+  description: 'Solid ramp block with a curved channel, flat decks on both sides and a railing.',
 }
 
+// Layout (mm): ramp runs along Y, 120 long. Block 120 wide × 44 tall.
+// Channel = cylinder hole r=40 lying along Y, axis at z=44 → 4 mm floor, 20 mm decks each side.
+// Railing on the −X deck: 5 posts (Ø3, 16 tall) + a horizontal rail (Ø3) on top.
+// Rotation 90° about X maps a shape's local Z (its height) onto world −Y, local Y onto world Z.
 export function build(): Doc {
   let doc = emptyDoc(meta.title)
+  const L = 120
+  const deckZ = 44
 
-  // ── U-channel: tube rotated 90° about X, hole box cuts top half ──
-  // Tube size [60, 60, 60] → radius 30, height 60. After rotate X 90°:
-  //   bounding box [60, 60, 60] (unchanged). fitToSize → no rescale.
-  // Hole box at z=45, size [62, 202, 30] covers z ∈ [30, 60] → cuts top half.
-  // Remaining: bottom half (z 0–30) = U-channel open at top.
+  doc = addShape(doc, { kind: 'box', size: [120, L, deckZ], color: '#3a8ee8' }).doc
+
   doc = addShape(doc, {
-    kind: 'tube', size: [60, 60, 60],
-    params: { wallThickness: 2, sides: 32 },
-    transform: { position: [0, 0, 0], rotation: [90, 0, 0] },
-  }).doc
-  doc = addShape(doc, {
-    kind: 'box', size: [62, 202, 30],
-    transform: { position: [0, 0, 45] },
+    kind: 'cylinder', size: [80, 80, L + 10], params: { sides: 64 },
+    transform: { position: [0, (L + 10) / 2, deckZ], rotation: [90, 0, 0] }, // local Y→world Z, so origin z = axis height
     hole: true,
   }).doc
 
-  // ── Side decks (flat boxes at the top of the U) ──
-  doc = addShape(doc, {
-    kind: 'box', size: [8, 180, 4],
-    transform: { position: [-34, 0, 30] },
-  }).doc
-  doc = addShape(doc, {
-    kind: 'box', size: [8, 180, 4],
-    transform: { position: [34, 0, 30] },
-  }).doc
-
-  // ── Railing on left deck: 5 posts + horizontal rail ──
-  const postYs = [-70, -35, 0, 35, 70]
-  for (const y of postYs) {
+  const postH = 16
+  for (const y of [-50, -25, 0, 25, 50]) {
     doc = addShape(doc, {
-      kind: 'cylinder', size: [4, 4, 30],
-      transform: { position: [-38, y, 34] },
+      kind: 'cylinder', size: [3, 3, postH],
+      transform: { position: [-50, y, deckZ] },
     }).doc
   }
   doc = addShape(doc, {
-    kind: 'cylinder', size: [4, 160, 4],
-    transform: { position: [-38, 0, 49], rotation: [90, 0, 0] },
+    kind: 'cylinder', size: [3, 3, 103],
+    transform: { position: [-50, 51.5, deckZ + postH - 1.5], rotation: [90, 0, 0] },
   }).doc
 
-  // Group everything
   const ids = [...doc.rootOrder]
-  const result = groupNodes(doc, ids)
-  return result.doc
+  return groupNodes(doc, ids).doc
 }

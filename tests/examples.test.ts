@@ -144,12 +144,9 @@ describe('specific checks', () => {
     const doc = ex.build()
     const { volume } = evaluate(doc)
     const outerVol = 100 * 60 * 30 // 180000
-    // Holes: 3 dividers (2×56×28) + floor cutout (96×56×2)
-    // Overlap between dividers and floor: 3×2×56×2
-    const divVol = 3 * 2 * 56 * 28 // 9408
-    const floorVol = 96 * 56 * 2 // 10752
-    const overlap = 3 * 2 * 56 * 2 // 672
-    const expectedVol = outerVol - (divVol + floorVol - overlap) // 160512
+    // Three pockets of (92/3)×56×28 below the rim (the hole boxes overshoot the top).
+    const pocketVol = 3 * (92 / 3) * 56 * 28 // 144256
+    const expectedVol = outerVol - pocketVol // 35744
     const lo = expectedVol * 0.99
     const hi = expectedVol * 1.01
     expect(volume).toBeGreaterThan(lo)
@@ -162,16 +159,22 @@ describe('specific checks', () => {
     const ex = EXAMPLES.find(e => e.meta.id === 'halfPipe')!
     const doc = ex.build()
     const m = exportManifold(doc)
-    // Hole box cuts z ∈ [30, 60], leaving bottom half (z 0–30) as U-channel.
-    // Test a small cube at the center of the cut region (x=0, y=0, z=45).
-    const testCube = wasm.Manifold.cube([4, 4, 4], true).translate([0, 0, 45])
-    const intersection = m.intersect(testCube)
-    const interVol = Math.abs(intersection.volume())
+    const deckTop = 44
+    const probe = (x: number, y: number, z: number) => {
+      const c = wasm.Manifold.cube([4, 4, 4], true).translate([x, y, z])
+      const i = m.intersect(c)
+      const v = Math.abs(i.volume())
+      c.delete(); i.delete()
+      return v
+    }
+    expect(probe(0, 0, 30)).toBeLessThan(0.01) // inside the curved channel: empty
+    expect(probe(0, 0, 2)).toBeGreaterThan(63.9) // 4 mm floor under the channel: solid
+    expect(probe(52, 0, 40)).toBeGreaterThan(63.9) // right deck block: solid
+    expect(probe(-50, 0, deckTop + 8)).toBeGreaterThan(0) // a railing post sits on the left deck
+    const bb = m.boundingBox()
+    expect(bb.min[2]).toBeCloseTo(0, 6)
+    expect(bb.max[2]).toBeCloseTo(deckTop + 16, 6) // rail top
     m.delete()
-    testCube.delete()
-    intersection.delete()
-    // Intersection should be tiny (CSG tolerance only)
-    expect(interVol).toBeLessThan(100)
     clearEvalCache()
   })
 

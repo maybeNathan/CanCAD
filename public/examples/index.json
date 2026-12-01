@@ -1,0 +1,38 @@
+[
+  {
+    "id": "halfPipe",
+    "title": "Skate Half Pipe",
+    "description": "U-channel half pipe with side decks and a railing — a classic skate ramp.",
+    "file": "halfPipe.boolforge.json"
+  },
+  {
+    "id": "keychain",
+    "title": "Custom Keychain",
+    "description": "50×20×3 mm box with 3 mm corner radius, \"BOOLFORGE\" text, and a 4 mm key ring hole.",
+    "file": "keychain.boolforge.json"
+  },
+  {
+    "id": "phoneStand",
+    "title": "Phone Stand",
+    "description": "Base with 70° tilted back support, front lip, and cable slot cutout.",
+    "file": "phoneStand.boolforge.json"
+  },
+  {
+    "id": "gearPair",
+    "title": "Gear Pair",
+    "description": "Two spur gears (12 and 24 teeth) with 5 mm bores, placed meshing side by side.",
+    "file": "gearPair.boolforge.json"
+  },
+  {
+    "id": "organizer",
+    "title": "Desk Organizer Tray",
+    "description": "100×60×30 mm tray with three compartments (2 mm walls and floor).",
+    "file": "organizer.boolforge.json"
+  },
+  {
+    "id": "ring",
+    "title": "Decorative Ring",
+    "description": "Tube ring (outer 22 mm, wall 2 mm, height 6 mm) with a star on top.",
+    "file": "ring.boolforge.json"
+  }
+]

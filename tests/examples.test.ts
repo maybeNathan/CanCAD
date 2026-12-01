@@ -202,7 +202,7 @@ describe('specific checks', () => {
 if (process.env.WRITE_EXAMPLES === '1') {
   describe('write example files', () => {
     beforeAll(async () => {
-      const outDir = join(__dirname, '../../public/examples')
+      const outDir = join(process.cwd(), 'public/examples')
       if (!existsSync(outDir)) {
         mkdirSync(outDir, { recursive: true })
       }

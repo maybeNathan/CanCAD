@@ -1,6 +1,7 @@
 import type { ShapeDef, ParamValue } from '../../model/types'
 import { fitToSize, applyMirror } from '../kernel'
 import { bounds2, type Point2 } from './_helpers'
+import { roundedPrism, FILLET_PARAMS, readFilletParams } from '../fillet'
 import { FontLoader } from 'three/examples/jsm/loaders/FontLoader.js'
 
 // Typeface JSON is imported statically (Vite bundles it as a JS module).
@@ -31,16 +32,17 @@ export const def: ShapeDef = {
   params: [
     { key: 'text', label: 'Text', type: 'string', default: 'TEXT' },
     { key: 'font', label: 'Font', type: 'select', default: 'helvetiker_bold', options: FONT_OPTIONS },
+    ...FILLET_PARAMS,
   ],
   build(wasm: any, size: [number, number, number], params: Record<string, ParamValue>, ctx: any) {
     const { Manifold, CrossSection } = wasm
     const text = params?.text === undefined ? 'TEXT' : String(params.text)
     const fontKey = FONT_OPTIONS.includes(String(params?.font)) ? String(params.font) : 'helvetiker_bold'
     const [w, d, h] = size
+    const { top, bottom, style } = readFilletParams(params)
 
     // Empty string → tiny box so bbox logic never sees a degenerate extent.
     if (text.trim() === '') {
-      // Nothing to show (stretching a placeholder to full size made a solid slab).
       return Manifold.cube([0, 0, 0])
     }
 
@@ -50,8 +52,6 @@ export const def: ShapeDef = {
 
     const sections: any[] = []
     for (const shape of glyphs) {
-      // extractPoints returns { shape: Vector2[], holes: Vector2[][] }.
-      // Keep glyph coordinates as laid out by the font (fitToSize recenters the whole string).
       const pts = shape.extractPoints(6)
       const contours: Point2[][] = [pts.shape.map((p: any) => [p.x, p.y] as Point2)]
       for (const hole of pts.holes) contours.push(hole.map((p: any) => [p.x, p.y] as Point2))
@@ -70,9 +70,16 @@ export const def: ShapeDef = {
       sections[i].delete()
     }
     sections.length = 0
-    const extruded = cs.extrude(h)
-    cs.delete()
-    return applyMirror(fitToSize(extruded, size), params)
+
+    if (top <= 0 && bottom <= 0) {
+      const extruded = cs.extrude(h)
+      cs.delete()
+      return applyMirror(fitToSize(extruded, size), params)
+    }
+
+    // Filleted path: build profile at final footprint size.
+    const m = roundedPrism(wasm, cs, h, { top, bottom, style })
+    return applyMirror(fitToSize(m, size), params)
   },
 }
 

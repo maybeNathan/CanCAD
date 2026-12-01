@@ -165,15 +165,20 @@ export function createKeyboard(scene: ViewportScene): ViewportKeyboard {
       }
       case 'w':
       case 'W':
+        // Workplane tool toggle (W was the gizmo-move key; gizmo is unused now).
+        ;(window as any).__bf.setWorkplaneTool?.(!((window as any).__bf.debugWorkplane?.()?.active ?? false))
+        break
       case 'g':
       case 'G':
         ;(window as any).__bfSetGizmoMode?.('translate')
         break
       case 'e':
       case 'E':
+        ;(window as any).__bfSetGizmoMode?.('rotate')
+        break
       case 'r':
       case 'R':
-        ;(window as any).__bfSetGizmoMode?.('rotate')
+        ;(window as any).__bf.setRulerTool?.(!((window as any).__bf.debugRuler?.()?.active ?? false))
         break
     }
   }

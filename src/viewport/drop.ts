@@ -16,6 +16,15 @@ import type { ViewportScene } from './scene'
 
 export const DRAG_MIME = 'application/x-boolforge-shape'
 
+// The active workplane controller (set by Viewport via scene.workplaneApi).
+type WorkplaneApi = {
+  getPlane(): { origin: Vec3; normal: Vec3; xAxis: Vec3 }
+  placementFor(p: Vec3): { position: Vec3; rotation: Vec3 }
+} | undefined
+function wpApi(scene: ViewportScene): WorkplaneApi {
+  return (scene as any).workplaneApi
+}
+
 const SNAP_OFFSET = 25 // mm spiral offset for placeNewShape
 
 function round2(v: number): number {
@@ -31,7 +40,8 @@ function snap2d(x: number, y: number): [number, number] {
 function makeInit(
   kind: ShapeKind,
   pos: Vec3,
-): { kind: ShapeKind; size: Vec3; params: Record<string, ParamValue>; color: string; transform: { position: Vec3 } } {
+  rotation?: Vec3,
+): { kind: ShapeKind; size: Vec3; params: Record<string, ParamValue>; color: string; transform: { position: Vec3; rotation: Vec3 } } {
   const def = SHAPES[kind]!
   const params: Record<string, ParamValue> = {}
   for (const p of def.params) params[p.key] = p.default
@@ -40,7 +50,7 @@ function makeInit(
     size: def.defaultSize,
     params,
     color: def.defaultColor,
-    transform: { position: pos },
+    transform: { position: pos, rotation: rotation ?? [0, 0, 0] },
   }
 }
 
@@ -71,46 +81,85 @@ function overlapsAny(cx: number, cy: number, hw: number, hd: number): boolean {
 }
 
 /**
- * Places a new shape at the screen center's workplane hit point (snapped to
- * the grid). If that spot overlaps an existing node's world bbox, tries spiral
- * offsets of 25 mm until clear. Selects the new node and returns its id.
+ * Places a new shape at the screen center's hit point on the ACTIVE workplane
+ * (default z = 0, or a custom face-aligned plane — see workplane.ts), snapped
+ * to the grid in the plane's local frame. If that spot overlaps an existing
+ * node's world bbox, tries spiral offsets of 25 mm (in plane-local X/Y) until
+ * clear. Selects the new node and returns its id.
  */
 export function placeNewShape(kind: ShapeKind, scene: ViewportScene): string | null {
   const def = SHAPES[kind]
   if (!def) return null
   const { canvas, camera } = scene
+  const wp = wpApi(scene)
 
   const raycaster = new THREE.Raycaster()
   raycaster.setFromCamera(new THREE.Vector2(0, 0), camera)
-  const planePoint = new THREE.Vector3()
-  let cx = 0
-  let cy = 0
-  if (raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), planePoint)) {
-    cx = planePoint.x
-    cy = planePoint.y
+
+  // Compute the base point + placement rotation on the active plane.
+  let basePos: Vec3
+  let baseRot: Vec3
+  let planeNormal: Vec3
+  let planeXAxis: Vec3
+  if (wp) {
+    // Intersect the center ray with the active plane.
+    const frame = wp.getPlane()
+    planeNormal = frame.normal
+    planeXAxis = frame.xAxis
+    const p = new THREE.Vector3()
+    const hit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(...frame.normal), -new THREE.Vector3(...frame.normal).dot(new THREE.Vector3(...frame.origin))), p)
+    if (!hit) return null
+    const placed = wp.placementFor([p.x, p.y, p.z])
+    basePos = placed.position
+    baseRot = placed.rotation
+  } else {
+    planeNormal = [0, 0, 1]
+    planeXAxis = [1, 0, 0]
+    const p = new THREE.Vector3()
+    if (!raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), p)) return null
+    basePos = [round2(p.x), round2(p.y), 0]
+    baseRot = [0, 0, 0]
   }
-  let [sx, sy] = snap2d(cx, cy)
 
   const [w, d] = def.defaultSize
   const hw = w / 2 + 1
   const hd = d / 2 + 1
-  const candidates: Array<[number, number]> = [[sx, sy]]
-  for (let ring = 1; ring <= 4; ring++) {
-    const r = ring * SNAP_OFFSET
-    candidates.push([sx + r, sy], [sx - r, sy], [sx, sy + r], [sx, sy - r])
-    if (ring >= 2) {
-      candidates.push([sx + r, sy + r], [sx + r, sy - r], [sx - r, sy + r], [sx - r, sy - r])
-    }
+
+  // Spiral offsets in the plane's local XY frame (rotated by baseRot).
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(baseRot[0] * Math.PI / 180, baseRot[1] * Math.PI / 180, baseRot[2] * Math.PI / 180, 'XYZ'))
+  const localToWorld = (lx: number, ly: number, base: Vec3): Vec3 => {
+    const v = new THREE.Vector3(lx, ly, 0).applyQuaternion(q).add(new THREE.Vector3(base[0], base[1], base[2]))
+    return [round2(v.x), round2(v.y), round2(v.z)]
   }
-  for (const [px, py] of candidates) {
-    if (!overlapsAny(px, py, hw, hd)) {
-      sx = px
-      sy = py
-      break
+
+  const overlapsAt = (pos: Vec3): boolean => overlapsAny(pos[0], pos[1], hw, hd)
+
+  let chosenPos: Vec3 = basePos
+  let chosenRot: Vec3 = baseRot
+  if (!overlapsAt(basePos)) {
+    // Default spot is clear.
+  } else {
+    let found = false
+    for (let ring = 1; ring <= 4 && !found; ring++) {
+      const r = ring * SNAP_OFFSET
+      const offs: Array<[number, number]> = [[r, 0], [-r, 0], [0, r], [0, -r]]
+      if (ring >= 2) {
+        offs.push([r, r], [r, -r], [-r, r], [-r, -r])
+      }
+      for (const [ox, oy] of offs) {
+        const world: Vec3 = wp
+          ? localToWorld(ox, oy, basePos)
+          : [round2(basePos[0] + ox), round2(basePos[1] + oy), basePos[2]]
+        if (!overlapsAt(world)) {
+          chosenPos = world
+          found = true
+          break
+        }
+      }
     }
   }
 
-  const id = useStore.getState().addShape(makeInit(kind, [round2(sx), round2(sy), 0]))
+  const id = useStore.getState().addShape(makeInit(kind, chosenPos, chosenRot))
   scene.requestRender()
   return id
 }
@@ -141,6 +190,30 @@ export function createDropHandlers(scene: ViewportScene): {
     const kind = e.dataTransfer.getData(DRAG_MIME) as ShapeKind
     if (!kind || !SHAPES[kind]) return
     e.preventDefault()
+
+    const wp = wpApi(scene)
+
+    // If a custom workplane is active, place on it (project drop point).
+    const wpAny = wp as unknown as { getCustom?: () => unknown }
+    if (wpAny?.getCustom && wpAny.getCustom() !== null) {
+      const frame = wp.getPlane()
+      const rect = canvas.getBoundingClientRect()
+      const px = ((e.clientX - rect.left) / rect.width) * 2 - 1
+      const py = -((e.clientY - rect.top) / rect.height) * 2 + 1
+      const raycaster = new THREE.Raycaster()
+      raycaster.setFromCamera(new THREE.Vector2(px, py), camera)
+      const p = new THREE.Vector3()
+      const hit = raycaster.ray.intersectPlane(
+        new THREE.Plane(new THREE.Vector3(...frame.normal), -new THREE.Vector3(...frame.normal).dot(new THREE.Vector3(...frame.origin))),
+        p,
+      )
+      if (hit) {
+        const placed = wp.placementFor([p.x, p.y, p.z])
+        useStore.getState().addShape(makeInit(kind, placed.position, placed.rotation))
+        scene.requestRender()
+        return
+      }
+    }
 
     const raycaster = new THREE.Raycaster()
     const rect = canvas.getBoundingClientRect()

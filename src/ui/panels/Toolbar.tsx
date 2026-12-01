@@ -6,14 +6,17 @@ import { useStore } from '../../model/store'
 import { SHAPES } from '../../geometry/shapes'
 import { pickFile, downloadBlob } from '../../io/browser'
 import { serializeDoc, parseDoc, importMeshAsShape } from '../../io/project'
-import { exportDoc } from '../../io/exportDoc'
+import { exportDoc, exportPartsZip } from '../../io/exportDoc'
 import { parseSTL } from '../../io/stl'
 import { parseOBJ } from '../../io/obj'
+import { importSVGAsShape } from '../../io/svg'
+import { getWasm } from '../../geometry/kernel'
 import { useToastStore } from './ToastStore'
 import './panels.css'
 
 // ── SVG icons (16×16, fill: currentColor) ───────────────────────────
 const ICONS = {
+  designs: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1"/><rect x="9" y="9" width="5.5" height="5.5" rx="1"/></svg>,
   new: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1a1 1 0 011 1v4h4a1 1 0 110 2H9v4a1 1 0 11-2 0V8H3a1 1 0 110-2h4V2a1 1 0 011-1z"/></svg>,
   open: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 3a2 2 0 012-2h4l2 2h4a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V3zm2 2v8h8V5H4z"/></svg>,
   save: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2a1 1 0 011 1v10a1 1 0 01-1 1h1a1 1 0 011-1V9h6v4a1 1 0 01-1 1h1a1 1 0 011-1V3a1 1 0 01-1-1H3zm2 3h6v3H5V5z"/></svg>,
@@ -54,6 +57,7 @@ export default function Toolbar() {
   const mirror = useStore((s) => s.mirror)
   const setSettings = useStore((s) => s.setSettings)
   const applyDoc = useStore((s) => s.applyDoc)
+  const select = useStore((s) => s.select)
   const gridStep = useStore((s) => s.doc.settings.gridStep)
   const snapEnabled = useStore((s) => s.doc.settings.snapEnabled)
   const pastLen = useStore((s) => s.past.length)
@@ -155,10 +159,24 @@ export default function Toolbar() {
 
   const handleImport = useCallback(async () => {
     try {
-      const file = await pickFile('.stl,.obj')
+      const file = await pickFile('.stl,.obj,.svg')
       if (!file) return
-      const buf = await file.arrayBuffer()
       const name = file.name.replace(/\.[^.]+$/, '')
+      // SVG is parsed from text (2D paths → extruded mesh).
+      if (file.name.toLowerCase().endsWith('.svg')) {
+        const text = await file.text()
+        const { doc: imported, id } = await importSVGAsShape(doc, name, text, getWasm())
+        const merged = {
+          ...imported,
+          nodes: { ...doc.nodes, ...imported.nodes },
+          rootOrder: [...doc.rootOrder, ...imported.rootOrder],
+          assets: { ...doc.assets, ...imported.assets },
+        }
+        applyDoc(merged)
+        select([id])
+        return
+      }
+      const buf = await file.arrayBuffer()
       let mesh: { positions: number[]; indices: number[] }
       if (file.name.endsWith('.stl')) {
         mesh = parseSTL(buf)
@@ -178,7 +196,7 @@ export default function Toolbar() {
     } catch (e) {
       addToast(e instanceof Error ? e.message : 'Failed to import', 'error')
     }
-  }, [doc, applyDoc, addToast])
+  }, [doc, applyDoc, select, addToast])
 
   const handleExport = useCallback(async (format: 'stl' | 'stl-ascii' | 'obj' | '3mf') => {
     try {
@@ -190,6 +208,16 @@ export default function Toolbar() {
     }
     setExportOpen(false)
   }, [doc, selection, addToast])
+
+  const handleExportPartsZip = useCallback(() => {
+    try {
+      const result = exportPartsZip(doc, 'stl')
+      downloadBlob(result.data as BlobPart, result.filename, result.mime)
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : 'Export failed', 'error')
+    }
+    setExportOpen(false)
+  }, [doc, addToast])
 
   // ── Edit actions ──────────────────────────────────────────────────
 
@@ -283,6 +311,20 @@ export default function Toolbar() {
 
   return (
     <div className={`bf-toolbar${iconOnly ? ' bf-icon-only' : ''}${moreMode ? ' bf-more-mode' : ''}`} ref={barRef}>
+      {/* Far left: Designs dashboard button */}
+      <button
+        className="bf-btn"
+        onClick={() => (window as any).__bf.openDashboard?.()}
+        title="My designs"
+        aria-label="My designs"
+        style={{ marginLeft: 4 }}
+      >
+        {ICONS.designs}
+        <span>Designs</span>
+      </button>
+
+      <div className="bf-toolbar-sep" />
+
       {/* Left: brand + name + file cluster */}
       <span className="bf-brand">BoolForge</span>
       <input
@@ -389,17 +431,24 @@ export default function Toolbar() {
           <span>Export</span>
         </button>
         {exportOpen && (
-          <div className="bf-dropdown" style={{ left: 0, minWidth: 120 }}>
+          <div className="bf-dropdown" style={{ left: 0, minWidth: 150 }}>
             {(['stl', 'stl-ascii', 'obj', '3mf'] as const).map((fmt) => (
               <button
                 key={fmt}
                 className="bf-btn"
-                style={{ width: '100%', borderRadius: 0, justifyContent: 'flex-start', padding: '6px 12px', border: 'none', background: 'transparent', borderBottom: fmt === '3mf' ? 'none' : '1px solid #f0f2f5' }}
+                style={{ width: '100%', borderRadius: 0, justifyContent: 'flex-start', padding: '6px 12px', border: 'none', background: 'transparent', borderBottom: '1px solid #f0f2f5' }}
                 onClick={() => handleExport(fmt)}
               >
                 {fmt.toUpperCase()}
               </button>
             ))}
+            <button
+              className="bf-btn"
+              style={{ width: '100%', borderRadius: 0, justifyContent: 'flex-start', padding: '6px 12px', border: 'none', background: 'transparent' }}
+              onClick={handleExportPartsZip}
+            >
+              STL PER PART (ZIP)
+            </button>
           </div>
         )}
       </div>

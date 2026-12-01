@@ -4,7 +4,7 @@
 import { useState, useCallback, useRef } from 'react'
 import { listDesigns, loadDesign, deleteDesign, renameDesign, duplicateDesign, loadThumbnail, saveThumbnail, saveDesign, type StorageAdapter } from '../io/autosave'
 import { emptyDoc } from '../model/types'
-import './Dashboard.css'
+import './panels/Dashboard.css'
 
 export interface DashboardProps {
   onOpen(id: string): void

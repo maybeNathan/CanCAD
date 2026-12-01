@@ -1,5 +1,5 @@
 // BoolForge app shell — Toolbar / Outliner / Viewport / ShapeLibrary+Inspector.
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { useStore, getState } from '../model/store'
 import type { ShapeKind } from '../model/types'
 import { initKernel } from '../geometry/kernel'
@@ -12,6 +12,9 @@ import Inspector from './panels/Inspector'
 import { ToastContainer } from './panels/Toast'
 import { useAutosave } from './panels/useAutosave'
 import { ShortcutHelp } from './ShortcutHelp'
+import { Dashboard } from './Dashboard'
+import { loadDesign, setLastOpened } from '../io/autosave'
+import { newDesignId, setCurrentDesignId } from '../io/designId'
 
 // Expose for automated testing (harmless in all builds).
 // placeNewShape is bound to the live viewport scene here; Viewport registers
@@ -35,6 +38,7 @@ function App() {
   const selection = useStore((s) => s.selection)
   const doc = useStore((s) => s.doc)
   const [outlinerOpen, setOutlinerOpen] = useState(true)
+  const [dashboardOpen, setDashboardOpen] = useState(false)
   useAutosave()
 
   useEffect(() => {
@@ -62,6 +66,31 @@ function App() {
 
   const hasSelection = selection.length > 0
   const isEmpty = doc.rootOrder.length === 0
+
+  // ── Designs dashboard wiring ────────────────────────────────────────────
+  // Expose for the Toolbar (grid button) and e2e.
+  useEffect(() => {
+    ;(window as any).__bf.openDashboard = () => setDashboardOpen(true)
+    return () => { delete (window as any).__bf.openDashboard }
+  }, [])
+
+  const openDesign = useCallback((id: string) => {
+    const saved = loadDesign(id)
+    if (saved) {
+      getState().loadDoc(saved)
+      setCurrentDesignId(id)
+      setLastOpened(id)
+    }
+    setDashboardOpen(false)
+  }, [])
+
+  const newDesign = useCallback(() => {
+    const id = newDesignId()
+    setCurrentDesignId(id)
+    getState().newDoc()
+    setLastOpened(id)
+    setDashboardOpen(false)
+  }, [])
 
   return (
     <div
@@ -188,6 +217,9 @@ function App() {
       {/* Toasts + shortcut help */}
       <ToastContainer />
       <ShortcutHelp />
+      {dashboardOpen && (
+        <Dashboard onOpen={openDesign} onNew={newDesign} onClose={() => setDashboardOpen(false)} />
+      )}
     </div>
   )
 }

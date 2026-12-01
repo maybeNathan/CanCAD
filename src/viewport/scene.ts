@@ -120,7 +120,9 @@ export interface ViewportScene {
 const TWEEN_MS = 200
 
 export function createViewportScene(container: HTMLElement, settings: DocSettings): ViewportScene {
-  const renderer = new THREE.WebGLRenderer({ antialias: true })
+  // preserveDrawingBuffer: lets the autosave hook grab a thumbnail via
+  // canvas.toDataURL() right after a render without waiting for a frame.
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
   renderer.setPixelRatio(window.devicePixelRatio)
   renderer.setClearColor(new THREE.Color(THEME.bgBottom), 1)
   const canvas = renderer.domElement

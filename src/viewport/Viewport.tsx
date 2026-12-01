@@ -58,6 +58,18 @@ export default function Viewport() {
     ;(window as any).__bf.viewportScene = scene
     ;(window as any).__bf.setViewport = (v: string) => scene.setView(v as ViewName)
     ;(window as any).__bfViewportSetView = (window as any).__bf.setViewport
+    // Thumbnail capture for the autosave hook / Designs dashboard:
+    // render synchronously, then grab the drawing buffer in the same tick
+    // (renderer has preserveDrawingBuffer: true).
+    ;(window as any).__bf.captureThumbnail = (): string | null => {
+      try {
+        const cam = (scene as any).camera as THREE.Camera
+        scene.renderer.render(scene.scene, cam)
+        return scene.renderer.domElement.toDataURL('image/png')
+      } catch {
+        return null
+      }
+    }
     // Debug hook: view-cube screen rect + per-face screen centers (canvas-relative).
     ;(window as any).__bf.debugViewCube = (): {
       cube: { x: number; y: number; width: number; height: number }

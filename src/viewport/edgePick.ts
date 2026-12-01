@@ -71,6 +71,24 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
   root.visible = false
   threeScene.add(root)
 
+  // HTML tooltip (edge length in mm) + hint chip ("Esc to cancel · click edges to select").
+  const container = canvas.parentElement as HTMLElement
+  const tooltip = document.createElement('div')
+  tooltip.style.cssText =
+    'position:absolute;pointer-events:none;background:rgba(30,136,255,0.95);color:#fff;' +
+    'font:600 11px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:2px 6px;' +
+    'border-radius:3px;white-space:nowrap;transform:translate(-50%,-160%);z-index:25;display:none;user-select:none'
+  container.appendChild(tooltip)
+
+  const hintChip = document.createElement('div')
+  hintChip.dataset.bf = 'edge-pick-hint'
+  hintChip.textContent = 'Esc to cancel · click edges to select'
+  hintChip.style.cssText =
+    'position:absolute;top:12px;left:50%;transform:translateX(-50%);pointer-events:none;' +
+    'background:rgba(255,255,255,0.92);color:#4a5568;font:600 11px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;' +
+    'padding:4px 10px;border-radius:6px;box-shadow:0 1px 3px rgba(0,0,0,0.15);z-index:25;display:none;user-select:none'
+  container.appendChild(hintChip)
+
   const makeLineMat = (): LineMaterial =>
     new LineMaterial({
       color: new THREE.Color(BASE_COLOR),
@@ -154,6 +172,7 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
       state.lines.push(line)
     }
     root.visible = true
+    hintChip.style.display = 'block'
     updateResolution()
     scene.requestRender()
   }
@@ -203,6 +222,8 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     clearLines()
     state = null
     root.visible = false
+    hintChip.style.display = 'none'
+    tooltip.style.display = 'none'
     canvas.style.cursor = ''
     scene.requestRender()
     if (commit === 'apply') {
@@ -263,6 +284,18 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
       canvas.style.cursor = idx >= 0 ? 'pointer' : ''
       scene.requestRender()
     }
+    // Tooltip: hovered edge length in mm, positioned near the cursor.
+    if (idx >= 0) {
+      const seg = state.worldSegs[idx]
+      const len = seg.a.distanceTo(seg.b)
+      const rect = canvas.getBoundingClientRect()
+      tooltip.textContent = `${Math.round(len * 100) / 100} mm`
+      tooltip.style.display = 'block'
+      tooltip.style.left = `${e.clientX - rect.left}px`
+      tooltip.style.top = `${e.clientY - rect.top - 8}px`
+    } else {
+      tooltip.style.display = 'none'
+    }
   }
 
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -317,6 +350,8 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     canvas.removeEventListener('pointermove', onPointerMove)
     window.removeEventListener('keydown', onKeyDown, true)
     root.removeFromParent()
+    tooltip.remove()
+    hintChip.remove()
     if ((window as any).__bf?.debugEdgePick) delete (window as any).__bf.debugEdgePick
   }
 

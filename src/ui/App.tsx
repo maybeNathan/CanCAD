@@ -1,17 +1,25 @@
 // BoolForge app shell — minimal top bar + viewport. Full side panels come later.
 import React, { useEffect, useState } from 'react'
 import { useStore, getState } from '../model/store'
-import type { ShapeKind, ParamValue } from '../model/types'
+import type { ShapeKind } from '../model/types'
 import { initKernel } from '../geometry/kernel'
 import { SHAPES, SHAPE_LIST } from '../geometry/shapes'
 import Viewport from '../viewport/Viewport'
 
 // Expose for automated testing (harmless in all builds).
+// placeNewShape is bound to the live viewport scene here; Viewport registers
+// the scene on __bf.viewportScene during mount.
 ;(window as any).__bf = {
   store: useStore,
   getState,
   setView: (v: string) => (window as any).__bfViewportSetView?.(v),
   SHAPES,
+  placeNewShape: (kind: ShapeKind) => {
+    const scene = (window as any).__bf?.viewportScene
+    if (!scene) return null
+    // Lazy import avoids a static cycle (Viewport → drop → evaluate → kernel).
+    return import('../viewport/drop').then((m) => m.placeNewShape(kind, scene))
+  },
 }
 
 function App() {
@@ -30,20 +38,9 @@ function App() {
   }, [])
 
   const addShape = (kind: ShapeKind): void => {
-    const def = SHAPES[kind]
-    if (!def) return
-    const state = getState()
-    const count = state.doc.rootOrder.length
-    const x = 25 * (count % 6)
-    const params: Record<string, ParamValue> = {}
-    for (const p of def.params) params[p.key] = p.default
-    state.addShape({
-      kind,
-      size: def.defaultSize,
-      params,
-      color: def.defaultColor,
-      transform: { position: [x, 0, 0] },
-    })
+    // placeNewShape raycasts the screen center onto the workplane, snaps to
+    // the grid, and spirals away from existing nodes' bboxes (25 mm steps).
+    void (window as any).__bf.placeNewShape(kind)
   }
 
   const store = useStore

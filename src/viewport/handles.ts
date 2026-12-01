@@ -1,0 +1,858 @@
+// BoolForge viewport — Tinkercad-style direct-manipulation handles for a
+// single selected, unlocked ShapeNode:
+//  - 4 bottom-corner squares + 4 bottom edge-midpoint squares (resize W/D,
+//    opposite corner/edge fixed in world space, rotation-correct)
+//  - a height handle (top center, with a thin vertical line) — drag changes H, base stays
+//  - a lift cone above it — drag changes position.z (Tinkercad's black cone)
+//  - rotation arcs (Z + X/Y) near the bbox — drag rotates about that axis
+//    through the bbox center, snapping to rotateStep (Shift = 1°)
+// Handles are screen-constant (~9 px spheres scaled per frame), rendered on top
+// (depthTest false, high renderOrder), and hit-tested by screen distance before
+// mesh picking (registered on pointerdown with capture=true).
+import * as THREE from 'three'
+import { useStore } from '../model/store'
+import { eulerToQuat, quatToEuler } from '../model/ops'
+import { THEME, type ViewportScene } from './scene'
+import type { Vec3 } from '../model/types'
+
+const DEG2RAD = Math.PI / 180
+const MIN_SIZE = 0.1 // mm
+const HANDLE_PX = 9 // screen-constant handle size (CSS px)
+const HIT_RADIUS_PX = 14
+const LABEL_OFFSET_PX = 16
+
+// ---------- Pure math (exported for unit tests) ----------
+
+/**
+ * Corner resize: the handle's local point moves from `localOrig` to
+ * `localNew`; the opposite point `localFixed` stays fixed in world space.
+ * Because the local origin sits at the bbox center, the origin moves to the
+ * midpoint of the fixed and dragged corners. Returns the origin shift (local frame) and the new
+ * W/D sizes (absolute distance from the fixed point, clamped to MIN_SIZE).
+ */
+export function cornerResizePosition(
+  localFixed: [number, number],
+  localOrig: [number, number],
+  localNew: [number, number],
+  half0: [number, number],
+): { pos: [number, number]; size: [number, number] } {
+  // New center = midpoint of fixed and dragged corner; old center is the local origin.
+  const pos: [number, number] = [
+    (localNew[0] + localFixed[0]) / 2,
+    (localNew[1] + localFixed[1]) / 2,
+  ]
+  let w = Math.abs(localNew[0] - localFixed[0])
+  let d = Math.abs(localNew[1] - localFixed[1])
+  if (w < MIN_SIZE) w = MIN_SIZE
+  if (d < MIN_SIZE) d = MIN_SIZE
+  return { pos, size: [w, d] }
+}
+
+/**
+ * Edge resize: only `axis` changes; the opposite edge (`localFixed`) is fixed,
+ * so the bbox center shifts by (newSize/2 − half0) along that axis.
+ */
+export function edgeResizeSize(
+  axis: 0 | 1,
+  localFixed: [number, number],
+  localOrig: [number, number],
+  localNew: [number, number],
+  half0: [number, number],
+): { size: [number, number]; centerShift: [number, number] } {
+  const size: [number, number] = [half0[0] * 2, half0[1] * 2]
+  let s = Math.abs(localNew[axis] - localFixed[axis])
+  if (s < MIN_SIZE) s = MIN_SIZE
+  size[axis] = s
+  const centerShift: [number, number] = [0, 0]
+  centerShift[axis] = s / 2 - half0[axis]
+  return { size, centerShift }
+}
+
+export function snapValue(v: number, step: number, enabled: boolean): number {
+  if (!enabled || step <= 0) return v
+  return Math.round(v / step) * step
+}
+
+// ---------- Handle kinds ----------
+
+export type HandleKind =
+  | 'c00' | 'c10' | 'c11' | 'c01' // bottom corners (xSign, ySign)
+  | 'ex0' | 'ex1' | 'ey0' | 'ey1' // bottom edge midpoints
+  | 'h' // height
+  | 'lift' // lift cone
+  | 'rz' | 'rx' | 'ry' // rotation arcs
+
+interface HandleDef {
+  kind: HandleKind
+  local: THREE.Vector3 // node local frame: origin = bbox center, z = 0 at base
+  screen: THREE.Vector3 // canvas-relative screen position
+}
+
+interface DragBase {
+  size: Vec3
+  position: Vec3
+  rotation: Vec3
+  quat: THREE.Quaternion
+}
+
+export interface ViewportHandles {
+  dispose(): void
+}
+
+const HANDLE_GEO = new THREE.SphereGeometry(1, 12, 12)
+const CONE_GEO = new THREE.ConeGeometry(1, 2.2, 12)
+const LINE_GEO = new THREE.BufferGeometry().setFromPoints([
+  new THREE.Vector3(0, 0, 0),
+  new THREE.Vector3(0, 0, 1),
+])
+
+const ARC_COLORS: Record<string, number> = { rz: 0x1e88ff, rx: 0xe8562a, ry: 0x27ae60 }
+
+export function createHandles(scene: ViewportScene): ViewportHandles {
+  const { scene: threeScene, camera, controls, canvas } = scene
+  const container = canvas.parentElement as HTMLElement
+  const raycaster = new THREE.Raycaster()
+  let disposed = false
+
+  const root = new THREE.Group()
+  root.name = 'resizeHandles'
+  root.renderOrder = 900
+  threeScene.add(root)
+
+  const rayPlane = new THREE.Plane()
+  const tmpV = new THREE.Vector3()
+  const camDirTmp = new THREE.Vector3()
+
+  const state = {
+    nodeId: '' as string,
+    kind: '' as string,
+    started: false,
+    hoverKind: '' as string,
+    base: null as DragBase | null,
+    handles: [] as HandleDef[],
+    meshes: [] as THREE.Object3D[],
+    line: null as THREE.Line | null,
+    startAngle: 0,
+    startAngleDeg: 0,
+    liftStartZ: 0,
+    liftHitZ: 0,
+    hStartOffset: 0,
+  }
+
+  // ---------- Overlay divs ----------
+
+  const makeLabel = (): HTMLDivElement => {
+    const div = document.createElement('div')
+    div.style.cssText =
+      'position:absolute;pointer-events:none;background:rgba(30,136,255,0.95);color:#fff;' +
+      'font:600 11px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:2px 6px;' +
+      'border-radius:3px;white-space:nowrap;transform:translate(-50%,-50%);user-select:none;z-index:20;display:none'
+    container.appendChild(div)
+    return div
+  }
+  const labelW = makeLabel()
+  const labelD = makeLabel()
+  const labelH = makeLabel()
+  const labelA = makeLabel()
+  const labelHover = makeLabel()
+
+  const hideLabel = (label: HTMLDivElement): void => {
+    label.style.display = 'none'
+  }
+  const hideAllLabels = (): void => {
+    hideLabel(labelW)
+    hideLabel(labelD)
+    hideLabel(labelH)
+    hideLabel(labelA)
+    hideLabel(labelHover)
+    labelHover.style.pointerEvents = 'none'
+  }
+
+  const showLabelAtScreen = (label: HTMLDivElement, sx: number, sy: number, text: string): void => {
+    label.textContent = text
+    label.style.display = 'block'
+    label.style.left = `${sx}px`
+    label.style.top = `${sy}px`
+  }
+
+  // Inline number input (click a dimension label to type an exact value).
+  const inputDiv = document.createElement('div')
+  inputDiv.style.cssText = 'position:absolute;z-index:30;display:none'
+  container.appendChild(inputDiv)
+  const inputEl = document.createElement('input')
+  inputEl.type = 'number'
+  inputEl.step = '0.01'
+  inputEl.style.cssText =
+    'width:74px;font:600 11px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;' +
+    'padding:2px 4px;border:1px solid #1e88ff;border-radius:3px;background:#fff;color:#1a202c'
+  inputDiv.appendChild(inputEl)
+  let inputApply: ((v: number) => void) | null = null
+
+  const openNumberInput = (label: HTMLDivElement, value: number, apply: (v: number) => void): void => {
+    inputDiv.style.display = 'block'
+    inputDiv.style.left = `${label.offsetLeft - 34}px`
+    inputDiv.style.top = `${label.offsetTop + 14}px`
+    inputEl.value = String(Math.round(value * 100) / 100)
+    inputApply = apply
+    inputEl.focus()
+    inputEl.select()
+  }
+  const closeInput = (): void => {
+    inputDiv.style.display = 'none'
+    inputApply = null
+  }
+  inputEl.addEventListener('keydown', (e) => {
+    e.stopPropagation()
+    if (e.key === 'Enter') {
+      const v = parseFloat(inputEl.value)
+      if (isFinite(v) && v >= MIN_SIZE && inputApply) inputApply(v)
+      closeInput()
+    } else if (e.key === 'Escape') {
+      closeInput()
+    }
+  })
+  inputEl.addEventListener('blur', closeInput)
+  // Stop the global keyboard shortcuts from seeing keys while editing a label.
+  const stopKey = (e: KeyboardEvent): void => {
+    if (document.activeElement === inputEl) e.stopPropagation()
+  }
+  window.addEventListener('keydown', stopKey, true)
+
+  // ---------- Node helpers ----------
+
+  const fmt = (v: number): string => v.toFixed(2)
+
+  const getShape = (): { size: Vec3; position: Vec3; rotation: Vec3 } | null => {
+    if (!state.nodeId) return null
+    const node = useStore.getState().doc.nodes[state.nodeId]
+    if (!node || node.type !== 'shape') return null
+    return { size: node.size, position: node.transform.position, rotation: node.transform.rotation }
+  }
+
+  const applyPatch = (patch: { size?: Vec3; position?: Vec3; rotation?: Vec3 }): void => {
+    if (!state.nodeId) return
+    const nodePatch: Record<string, unknown> = {}
+    if (patch.size) nodePatch.size = patch.size
+    const transform: Record<string, Vec3> = {}
+    if (patch.position) transform.position = patch.position
+    if (patch.rotation) transform.rotation = patch.rotation
+    if (Object.keys(transform).length > 0) nodePatch.transform = transform
+    useStore.getState().updateNode(state.nodeId, nodePatch as any)
+  }
+
+  const captureBase = (): DragBase | null => {
+    const s = getShape()
+    if (!s) return null
+    return {
+      size: [...s.size] as Vec3,
+      position: [...s.position] as Vec3,
+      rotation: [...s.rotation] as Vec3,
+      quat: eulerToQuat(s.rotation),
+    }
+  }
+
+  // ---------- Handle build / layout ----------
+
+  const clearHandles = (): void => {
+    for (const m of state.meshes) root.remove(m)
+    state.meshes = []
+    state.handles = []
+    if (state.line) {
+      root.remove(state.line)
+      state.line = null
+    }
+  }
+
+  const buildHandles = (): void => {
+    clearHandles()
+    const s = getShape()
+    if (!s) return
+    const [w, d, h] = s.size
+
+    const mk = (kind: HandleKind, local: [number, number, number], geo?: THREE.BufferGeometry, color?: number): void => {
+      const mesh = new THREE.Mesh(
+        geo ?? HANDLE_GEO,
+        new THREE.MeshBasicMaterial({ color: color ?? 0xffffff, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
+      )
+      mesh.renderOrder = 910
+      mesh.userData.handle = { kind, local: new THREE.Vector3(...local) }
+      mesh.raycast = () => {} // hit-tested manually by screen distance
+      root.add(mesh)
+      state.meshes.push(mesh)
+    }
+
+    // Bottom corners.
+    mk('c00', [-w / 2, -d / 2, 0])
+    mk('c10', [w / 2, -d / 2, 0])
+    mk('c11', [w / 2, d / 2, 0])
+    mk('c01', [-w / 2, d / 2, 0])
+    // Bottom edge midpoints.
+    mk('ex0', [0, -d / 2, 0])
+    mk('ex1', [0, d / 2, 0])
+    mk('ey0', [-w / 2, 0, 0])
+    mk('ey1', [w / 2, 0, 0])
+    // Height handle: top center, slightly above the top face.
+    mk('h', [0, 0, h + 0.5])
+    // Lift cone: black cone above the height handle.
+    mk('lift', [0, 0, h + 1.2 + Math.max(0.5, w * 0.15)], CONE_GEO, 0x222222)
+    // Rotation arcs: colored spheres near the bbox.
+    mk('rz', [0, 0, h + 2.6 + Math.max(0.5, w * 0.15)], HANDLE_GEO, ARC_COLORS.rz)
+    mk('rx', [w / 2 + 0.8, 0, h * 0.5], HANDLE_GEO, ARC_COLORS.rx)
+    mk('ry', [0, d / 2 + 0.8, h * 0.5], HANDLE_GEO, ARC_COLORS.ry)
+
+    // Thin vertical line under the height handle.
+    const line = new THREE.Line(
+      LINE_GEO,
+      new THREE.LineBasicMaterial({ color: 0x666666, transparent: true, opacity: 0.8, depthTest: false, depthWrite: false }),
+    )
+    line.renderOrder = 905
+    line.raycast = () => {}
+    root.add(line)
+    state.line = line
+  }
+
+  const rebuild = (): void => {
+    buildHandles()
+    layout()
+  }
+
+  const layout = (): void => {
+    if (state.nodeId === '' || state.meshes.length === 0) return
+    const s = getShape()
+    if (!s) return
+    const q = state.base?.quat ?? eulerToQuat(s.rotation)
+    const p = state.base?.position ?? s.position
+
+    const rect = canvas.getBoundingClientRect()
+    if (rect.height < 2) return
+    const target = new THREE.Vector3(p[0], p[1], p[2])
+    const camDist = camera.position.distanceTo(target)
+    const fovRad = camera.fov * DEG2RAD
+    const worldPerPixel = (2 * camDist * Math.tan(fovRad / 2)) / rect.height
+    const scale = worldPerPixel * HANDLE_PX
+
+    state.handles = []
+    for (const mesh of state.meshes) {
+      const hd = mesh.userData.handle as { kind: HandleKind; local: THREE.Vector3 }
+      const world = new THREE.Vector3(hd.local.x, hd.local.y, hd.local.z).applyQuaternion(q)
+      world.x += p[0]
+      world.y += p[1]
+      world.z += p[2]
+      mesh.position.copy(world)
+      mesh.scale.setScalar(scale)
+      // Explicit projection (world -> view -> clip) using the same matrices the
+      // drag ray inverts, so handle screen positions and pointer->world mapping
+      // are guaranteed consistent.
+      camera.updateMatrixWorld(true)
+      const clip4 = new THREE.Vector4(world.x, world.y, world.z, 1)
+        .applyMatrix4(camera.matrixWorldInverse)
+        .applyMatrix4(camera.projectionMatrix)
+      if (clip4.w <= 0) continue // behind camera
+      const ndcX = clip4.x / clip4.w
+      const ndcY = clip4.y / clip4.w
+      if (!isFinite(ndcX) || !isFinite(ndcY)) continue
+      state.handles.push({
+        kind: hd.kind,
+        local: hd.local.clone(),
+        screen: new THREE.Vector3(((ndcX + 1) / 2) * rect.width, ((1 - ndcY) / 2) * rect.height, 0),
+      })
+    }
+
+    // Vertical line from top center to the height handle.
+    if (state.line) {
+      const size = state.base?.size ?? s.size
+      const lineStart = new THREE.Vector3(0, 0, size[2]).applyQuaternion(q)
+      lineStart.x += p[0]; lineStart.y += p[1]; lineStart.z += p[2]
+      const lineEnd = new THREE.Vector3(0, 0, size[2] + 0.5).applyQuaternion(q)
+      lineEnd.x += p[0]; lineEnd.y += p[1]; lineEnd.z += p[2]
+      state.line.position.copy(lineStart)
+      state.line.scale.set(1, 0.5, 1)
+    }
+  }
+
+  // ---------- Hit testing (screen distance; takes priority over meshes) ----------
+
+  const pointerToScreen = (e: PointerEvent): [number, number] => {
+    const rect = canvas.getBoundingClientRect()
+    return [e.clientX - rect.left, e.clientY - rect.top]
+  }
+
+  const hitTest = (e: PointerEvent): HandleDef | null => {
+    if (state.handles.length === 0) return null
+    const [mx, my] = pointerToScreen(e)
+    let best: HandleDef | null = null
+    let bestDist = HIT_RADIUS_PX
+    for (const hd of state.handles) {
+      const dist = Math.hypot(hd.screen.x - mx, hd.screen.y - my)
+      if (dist < bestDist) {
+        bestDist = dist
+        best = hd
+      }
+    }
+    return best
+  }
+
+  const setMeshColor = (kind: HandleKind, color: number): void => {
+    const mesh = state.meshes.find((m) => m.userData.handle.kind === kind) as THREE.Mesh | undefined
+    if (mesh) {
+      const mat = mesh.material as THREE.MeshBasicMaterial
+      mat.color.setHex(color)
+    }
+  }
+
+  // ---------- Hover ----------
+
+  const showHoverLabel = (kind: HandleKind, sx: number, sy: number): void => {
+    const s = getShape()
+    if (!s) return
+    const [w, d, h] = s.size
+    let text = ''
+    switch (kind) {
+      case 'c00': case 'c10': case 'c11': case 'c01':
+      case 'ex0': case 'ex1': case 'ey0': case 'ey1':
+        text = `W ${fmt(w)} · D ${fmt(d)}`
+        break
+      case 'h':
+      case 'lift':
+        text = `H ${fmt(h)}`
+        break
+      case 'rz': case 'rx': case 'ry': {
+        const idx = kind === 'rz' ? 2 : kind === 'rx' ? 0 : 1
+        text = `${kind.toUpperCase()} ${fmt(s.rotation[idx])}°`
+        break
+      }
+    }
+    if (!text) return
+    showLabelAtScreen(labelHover, sx + LABEL_OFFSET_PX, sy - LABEL_OFFSET_PX, text)
+    labelHover.style.pointerEvents = 'auto'
+    labelHover.onclick = (ev) => {
+      ev.stopPropagation()
+      const value = parseFloat(text.replace(/[^\d.-]/g, '')) || 0
+      openNumberInput(labelHover, value, (v) => {
+        // Apply the exact typed value (no snap, min clamped).
+        if (!state.nodeId) return
+        if (kind === 'h' || kind === 'lift') {
+          if (kind === 'h') applyPatch({ size: [s.size[0], s.size[1], Math.max(MIN_SIZE, v)] })
+          else applyPatch({ position: [s.position[0], s.position[1], v] })
+        } else {
+          applyPatch({ size: [Math.max(MIN_SIZE, v), s.size[1], s.size[2]] })
+        }
+      })
+    }
+  }
+
+  const onHoverMove = (e: PointerEvent): void => {
+    if (state.started || state.nodeId === '') return
+    const hit = hitTest(e)
+    const kind = hit ? hit.kind : ''
+    if (kind !== state.hoverKind) {
+      if (state.hoverKind) setMeshColor(state.hoverKind as HandleKind, meshBaseColor(state.hoverKind))
+      state.hoverKind = kind
+      if (kind) {
+        setMeshColor(kind as HandleKind, new THREE.Color(THEME.selection).getHex())
+        showHoverLabel(kind, hit!.screen.x, hit!.screen.y)
+      } else {
+        hideLabel(labelHover)
+      }
+      canvas.style.cursor = kind ? 'move' : ''
+      scene.requestRender()
+    }
+  }
+
+  const meshBaseColor = (kind: string): number => {
+    if (kind === 'lift') return 0x222222
+    if (kind === 'rz' || kind === 'rx' || kind === 'ry') return ARC_COLORS[kind] ?? 0xffffff
+    return 0xffffff
+  }
+
+  // ---------- Drag planes / projections ----------
+
+  const rayToPlanePoint = (e: PointerEvent, origin: THREE.Vector3, normal: THREE.Vector3): THREE.Vector3 | null => {
+    const rect = canvas.getBoundingClientRect()
+    // e.clientX/Y are page-relative; rect.left/top are also page-relative,
+    // so subtract them to get canvas-relative coordinates (the canvas sits
+    // inside the viewport container, offset from the page origin).
+    const px = ((e.clientX - rect.left) / rect.width) * 2 - 1
+    const py = -((e.clientY - rect.top) / rect.height) * 2 + 1
+    // Ensure the camera's world matrix is current.
+    camera.updateMatrixWorld(true)
+    // Explicit inverse-projection consistent with Vector3.project(): the origin
+    // comes from matrixWorld (same source project() inverts via matrixWorldInverse),
+    // and the direction is the NDC point unprojected through projectionMatrixInverse
+    // then matrixWorld. This guarantees the drag ray matches the handle positions
+    // computed by layout() (which uses project()).
+    const camPos = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld)
+    const unproj = new THREE.Vector4(px, py, 0.5, 1)
+      .applyMatrix4(camera.projectionMatrixInverse)
+      .applyMatrix4(camera.matrixWorld)
+    const worldPoint = new THREE.Vector3(unproj.x / unproj.w, unproj.y / unproj.w, unproj.z / unproj.w)
+    raycaster.ray.origin.copy(camPos)
+    raycaster.ray.direction.copy(worldPoint.sub(camPos).normalize())
+    rayPlane.setFromNormalAndCoplanarPoint(normal, origin)
+    const hit = new THREE.Vector3()
+    return raycaster.ray.intersectPlane(rayPlane, hit) ? hit : null
+  }
+
+  const toLocalXY = (e: PointerEvent, base: DragBase): [number, number] | null => {
+    const p = rayToPlanePoint(e, new THREE.Vector3(base.position[0], base.position[1], base.position[2]), new THREE.Vector3(0, 0, 1))
+    if (!p) return null
+    const local = p.clone().sub(new THREE.Vector3(base.position[0], base.position[1], base.position[2]))
+    local.applyQuaternion(base.quat.clone().invert())
+    return [local.x, local.y]
+  }
+
+  const localPointFor = (kind: string, base: DragBase): [number, number] => {
+    const hw = base.size[0] / 2
+    const hd = base.size[1] / 2
+    switch (kind) {
+      case 'c00': return [-hw, -hd]
+      case 'c10': return [hw, -hd]
+      case 'c11': return [hw, hd]
+      case 'c01': return [-hw, hd]
+      case 'ex0': return [0, -hd]
+      case 'ex1': return [0, hd]
+      case 'ey0': return [-hw, 0]
+      case 'ey1': return [hw, 0]
+      default: return [0, 0]
+    }
+  }
+
+  const heightPlaneNormal = (base: DragBase): THREE.Vector3 => {
+    const hWorld = new THREE.Vector3(0, 0, base.size[2]).applyQuaternion(base.quat)
+    hWorld.x += base.position[0]; hWorld.y += base.position[1]; hWorld.z += base.position[2]
+    camera.getWorldDirection(camDirTmp)
+    const n = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 0, 1), camDirTmp)
+    if (n.lengthSq() < 1e-8) n.set(1, 0, 0)
+    n.normalize()
+    return n
+  }
+
+  const rotationAxisWorld = (kind: string, base: DragBase): THREE.Vector3 => {
+    const a = kind === 'rx' ? new THREE.Vector3(1, 0, 0) : kind === 'ry' ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1)
+    return a.applyQuaternion(base.quat).normalize()
+  }
+
+  // ---------- Drag start / move / end ----------
+
+  const startDrag = (kind: HandleKind, e: PointerEvent): void => {
+    const base = captureBase()
+    if (!base) return
+    state.base = base
+    state.kind = kind
+    state.started = true
+    hideAllLabels()
+
+    if (kind === 'rz' || kind === 'rx' || kind === 'ry') {
+      const axisWorld = rotationAxisWorld(kind, base)
+      const center = new THREE.Vector3(base.position[0], base.position[1], base.position[2] + base.size[2] / 2)
+      const p = rayToPlanePoint(e, center, axisWorld)
+      if (p) {
+        const v = p.clone().sub(center)
+        v.addScaledVector(axisWorld, -v.dot(axisWorld))
+        state.startAngle = Math.atan2(v.y, v.x)
+      }
+      state.startAngleDeg = base.rotation[kind === 'rz' ? 2 : kind === 'rx' ? 0 : 1]
+    } else if (kind === 'lift') {
+      const p = rayToPlanePoint(e, new THREE.Vector3(base.position[0], base.position[1], base.position[2]), heightPlaneNormal(base))
+      state.liftStartZ = base.position[2]
+      state.liftHitZ = p ? p.z : base.position[2]
+    } else if (kind === 'h') {
+      const n = heightPlaneNormal(base)
+      const hWorld = new THREE.Vector3(0, 0, base.size[2]).applyQuaternion(base.quat)
+      hWorld.x += base.position[0]; hWorld.y += base.position[1]; hWorld.z += base.position[2]
+      const p = rayToPlanePoint(e, hWorld, n)
+      state.hStartOffset = p ? p.z - hWorld.z : 0
+    }
+
+    useStore.getState().beginInteraction()
+    controls.enabled = false
+  }
+
+  const liveLabels = (mx: number, my: number, w: number, d: number, h: number, showH: boolean): void => {
+    showLabelAtScreen(labelW, mx + 28, my + 12, `W ${fmt(w)}`)
+    showLabelAtScreen(labelD, mx - 28, my + 12, `D ${fmt(d)}`)
+    if (showH) showLabelAtScreen(labelH, mx + 28, my - 12, `H ${fmt(h)}`)
+  }
+
+  const updateDrag = (e: PointerEvent): void => {
+    const base = state.base
+    if (!base || !state.started) return
+    const kind = state.kind
+    const settings = useStore.getState().doc.settings
+    const step = settings.snapEnabled ? settings.gridStep : 0
+    const rotateStep = settings.snapEnabled ? settings.rotateStep : 0
+    const rect = canvas.getBoundingClientRect()
+    const mx = e.clientX - rect.left
+    const my = e.clientY - rect.top
+
+    // ---- Rotation arcs ----
+    if (kind === 'rz' || kind === 'rx' || kind === 'ry') {
+      const axisWorld = rotationAxisWorld(kind, base)
+      const center = new THREE.Vector3(base.position[0], base.position[1], base.position[2] + base.size[2] / 2)
+      const p = rayToPlanePoint(e, center, axisWorld)
+      if (!p) return
+      const v = p.clone().sub(center)
+      v.addScaledVector(axisWorld, -v.dot(axisWorld))
+      let deltaDeg = ((Math.atan2(v.y, v.x) - state.startAngle) / DEG2RAD + 540) % 360 - 180
+      if (e.shiftKey) {
+        deltaDeg = Math.round(deltaDeg) // Shift: 1° steps
+      } else if (rotateStep > 0) {
+        deltaDeg = Math.round(deltaDeg / rotateStep) * rotateStep
+      }
+      const idx: 0 | 1 | 2 = kind === 'rz' ? 2 : kind === 'rx' ? 0 : 1
+      const rot: Vec3 = [...base.rotation]
+      rot[idx] = Math.round((base.rotation[idx] + deltaDeg) * 1e6) / 1e6
+      applyPatch({ position: base.position, rotation: rot })
+      const arc = state.handles.find((h) => h.kind === kind)
+      showLabelAtScreen(labelA, (arc ? arc.screen.x : mx) + 22, (arc ? arc.screen.y : my) - 14, `${Math.round(rot[idx])}°`)
+      return
+    }
+
+    // ---- Lift (Z position) ----
+    if (kind === 'lift') {
+      const p = rayToPlanePoint(e, new THREE.Vector3(base.position[0], base.position[1], base.position[2]), heightPlaneNormal(base))
+      if (!p) return
+      let z = state.liftStartZ + (p.z - state.liftHitZ)
+      if (step > 0) z = snapValue(z, step, true)
+      applyPatch({ position: [base.position[0], base.position[1], z] })
+      liveLabels(mx, my, base.size[0], base.size[1], base.size[2], true)
+      return
+    }
+
+    // ---- Height (base stays, H changes) ----
+    if (kind === 'h') {
+      const n = heightPlaneNormal(base)
+      const hWorld = new THREE.Vector3(0, 0, base.size[2]).applyQuaternion(base.quat)
+      hWorld.x += base.position[0]; hWorld.y += base.position[1]; hWorld.z += base.position[2]
+      const p = rayToPlanePoint(e, hWorld, n)
+      if (!p) return
+      const proj = p.z - hWorld.z
+      let h = base.size[2] + (proj - state.hStartOffset)
+      if (step > 0) h = snapValue(h, step, true)
+      if (h < MIN_SIZE) h = MIN_SIZE
+      applyPatch({ size: [base.size[0], base.size[1], h], position: base.position })
+      liveLabels(mx, my, base.size[0], base.size[1], h, true)
+      return
+    }
+
+    // ---- Resize (corners + edges) ----
+    const localNew = toLocalXY(e, base)
+    if (!localNew) return
+    const [origX, origY] = localPointFor(kind, base)
+    const isCorner = kind.startsWith('c')
+    // The opposite corner/edge midpoint that stays fixed in world space.
+    const localFixed: [number, number] = isCorner ? [-origX, -origY] : [origX, origY]
+
+    // Raw local drag offset (used only for Shift uniform-scale mode).
+    let lx = localNew[0] - origX
+    let ly = localNew[1] - origY
+
+    if (isCorner) {
+      // Corner: opposite corner fixed in world; origin moves by (localNew−orig).
+      // Snap the SIZE (distance from the fixed corner), then place the dragged
+      // corner at exactly that snapped distance from the fixed corner. The
+      // origin shift is derived from that same snapped value, so the opposite
+      // corner stays fixed within grid precision.
+      let size: Vec3 = [base.size[0], base.size[1], base.size[2]]
+      let pos: Vec3 = [base.position[0], base.position[1], base.position[2]]
+
+      if (e.shiftKey) {
+        // Shift: uniform scale of W, D and H (no grid snapping for this mode).
+        const f = Math.max(MIN_SIZE / Math.max(base.size[0], base.size[1]), Math.max(Math.abs(localNew[0] - localFixed[0]) / base.size[0], Math.abs(localNew[1] - localFixed[1]) / base.size[1]))
+        size = [
+          Math.max(MIN_SIZE, base.size[0] * f),
+          Math.max(MIN_SIZE, base.size[1] * f),
+          Math.max(MIN_SIZE, base.size[2] * f),
+        ]
+        const fx = localFixed[0] + Math.sign(origX) * size[0]
+        const fy = localFixed[1] + Math.sign(origY) * size[1]
+        const shift = new THREE.Vector3((fx - origX) / 2, (fy - origY) / 2, 0).applyQuaternion(base.quat)
+        pos = [base.position[0] + shift.x, base.position[1] + shift.y, base.position[2]]
+      } else {
+        const sx = origX < 0 ? -1 : 1
+        const sy = origY < 0 ? -1 : 1
+        let sw = Math.abs(localNew[0] - localFixed[0])
+        let sd = Math.abs(localNew[1] - localFixed[1])
+        if (step > 0) {
+          sw = Math.max(MIN_SIZE, snapValue(sw, step, true))
+          sd = Math.max(MIN_SIZE, snapValue(sd, step, true))
+        } else {
+          sw = Math.max(MIN_SIZE, sw)
+          sd = Math.max(MIN_SIZE, sd)
+        }
+        size[0] = sw
+        size[1] = sd
+        const localFinalX = localFixed[0] + sx * sw
+        const localFinalY = localFixed[1] + sy * sd
+        const shift = new THREE.Vector3((localFinalX - origX) / 2, (localFinalY - origY) / 2, 0).applyQuaternion(base.quat)
+        pos = [base.position[0] + shift.x, base.position[1] + shift.y, base.position[2]]
+      }
+      pos[0] = Math.round(pos[0] * 1e6) / 1e6
+      pos[1] = Math.round(pos[1] * 1e6) / 1e6
+
+      applyPatch({ size, position: pos })
+      liveLabels(mx, my, size[0], size[1], size[2], false)
+      return
+    }
+
+    // ---- Edge midpoint: only one dimension changes; opposite edge fixed. ----
+    const axis: 0 | 1 = kind === 'ex0' || kind === 'ex1' ? 1 : 0
+    const orig: [number, number] = [origX, origY]
+    const fixedE: [number, number] = [-origX, -origY]
+    const size: Vec3 = [base.size[0], base.size[1], base.size[2]]
+    let s1 = Math.abs(localNew[axis] - fixedE[axis])
+    if (step > 0) s1 = snapValue(s1, step, true)
+    size[axis] = Math.max(MIN_SIZE, s1)
+    const centerLocal: [number, number] = [0, 0]
+    centerLocal[axis] = fixedE[axis] + Math.sign(orig[axis]) * size[axis] / 2
+    const shift = new THREE.Vector3(centerLocal[0], centerLocal[1], 0).applyQuaternion(base.quat)
+    let pos: Vec3 = [base.position[0] + shift.x, base.position[1] + shift.y, base.position[2]]
+    pos[0] = Math.round(pos[0] * 1e6) / 1e6
+    pos[1] = Math.round(pos[1] * 1e6) / 1e6
+
+    applyPatch({ size, position: pos })
+    liveLabels(mx, my, size[0], size[1], size[2], false)
+  }
+
+  const endDrag = (): void => {
+    if (!state.started) return
+    state.started = false
+    state.kind = ''
+    state.base = null
+    hideAllLabels()
+    if (state.hoverKind) {
+      setMeshColor(state.hoverKind as HandleKind, meshBaseColor(state.hoverKind))
+      state.hoverKind = ''
+    }
+    useStore.getState().endInteraction()
+    controls.enabled = true
+  }
+
+  // ---------- Events ----------
+
+  // Registered with capture=true so it runs before selection.ts's pointerdown
+  // (handles always take priority over mesh picking / marquee).
+  const onPointerDown = (e: PointerEvent): void => {
+    if (e.button !== 0 || state.nodeId === '' || state.started) return
+    const hit = hitTest(e)
+    if (!hit) return
+    e.stopImmediatePropagation()
+    e.preventDefault()
+    startDrag(hit.kind, e)
+    layout()
+  }
+
+  const onPointerMoveGlobal = (e: PointerEvent): void => {
+    if (state.started) {
+      updateDrag(e)
+      layout()
+      scene.requestRender()
+    } else {
+      onHoverMove(e)
+    }
+  }
+
+  canvas.addEventListener('pointerdown', onPointerDown, true)
+  canvas.addEventListener('pointermove', onPointerMoveGlobal)
+  window.addEventListener('pointerup', endDrag)
+
+  // Keep handles glued to the node while the camera orbits or the doc updates.
+  scene.onRenderNeeded(layout)
+
+  // ---------- Selection tracking ----------
+
+  const applySelection = (): void => {
+    const state0 = useStore.getState()
+    const sel = state0.selection
+    let target = ''
+    if (sel.length === 1) {
+      const node = state0.doc.nodes[sel[0]]
+      // Only ShapeNodes get resize handles.
+      // TODO: group resize handles for a single selected GroupNode.
+      if (node && node.type === 'shape' && !node.locked) target = node.id
+    }
+    if (target === state.nodeId) {
+      // Same node (doc may have updated mid-drag): refresh geometry only if
+      // not actively dragging — dragging owns the base transform.
+      if (target && !state.started) rebuild()
+      layout()
+      return
+    }
+    state.nodeId = target
+    state.base = null
+    state.started = false
+    state.hoverKind = ''
+    hideAllLabels()
+    if (target) rebuild()
+    else clearHandles()
+    scene.requestRender()
+  }
+
+  const unsub = useStore.subscribe(applySelection)
+  applySelection()
+
+  // ---------- Debug hook for e2e ----------
+
+  const debugHandles = (): Array<{ kind: string; x: number; y: number }> =>
+    state.handles.map((h) => ({ kind: h.kind, x: Math.round(h.screen.x * 100) / 100, y: Math.round(h.screen.y * 100) / 100 }))
+  ;(window as any).__bf = (window as any).__bf ?? {}
+  ;(window as any).__bf.debugHandles = debugHandles
+  // Debug: expose camera state + a local-frame projection probe for e2e.
+  ;(window as any).__bf.debugCamera = (): { pos: [number, number, number]; up: [number, number, number]; target: [number, number, number]; fov: number } => {
+    const p = camera.position
+    const up = camera.up
+    return { pos: [p.x, p.y, p.z], up: [up.x, up.y, up.z], target: [controls.target.x, controls.target.y, controls.target.z], fov: camera.fov }
+  }
+  // Debug probe: replicate toLocalXY for a given screen point and base.
+  ;(window as any).__bf.debugLocalXY = (screenX: number, screenY: number, base: { size: number[]; position: number[]; rotation: number[] }): { world: [number, number, number] | null; local: [number, number] | null } => {
+    // screenX/screenY are canvas-relative (matching debugHandles output).
+    const rect = canvas.getBoundingClientRect()
+    const px = (screenX / rect.width) * 2 - 1
+    const py = -(screenY / rect.height) * 2 + 1
+    const rc = new THREE.Raycaster()
+    rc.setFromCamera(new THREE.Vector2(px, py), camera)
+    const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -base.position[2])
+    const hit = new THREE.Vector3()
+    const hitOk = rc.ray.intersectPlane(plane, hit)
+    if (!hitOk) return { world: null, local: null }
+    const q = eulerToQuat(base.rotation as Vec3)
+    const local = hit.clone().sub(new THREE.Vector3(base.position[0], base.position[1], base.position[2]))
+    local.applyQuaternion(q.clone().invert())
+    return { world: [hit.x, hit.y, hit.z], local: [local.x, local.y] }
+  }
+  // Debug: project a world point to canvas-relative screen coords with the live camera.
+  ;(window as any).__bf.debugProject = (wx: number, wy: number, wz: number): [number, number] | null => {
+    const rect = canvas.getBoundingClientRect()
+    const v = new THREE.Vector3(wx, wy, wz).project(camera)
+    if (!isFinite(v.x) || !isFinite(v.y)) return null
+    return [((v.x + 1) / 2) * rect.width, ((1 - v.y) / 2) * rect.height]
+  }
+  // Debug: expose the camera's ray for a canvas-relative screen point (no offset subtraction).
+  ;(window as any).__bf.debugRay = (sx: number, sy: number): { origin: [number, number, number]; dir: [number, number, number] } => {
+    // sx/sy are canvas-relative.
+    const rect = canvas.getBoundingClientRect()
+    const px = (sx / rect.width) * 2 - 1
+    const py = -(sy / rect.height) * 2 + 1
+    const rc = new THREE.Raycaster()
+    rc.setFromCamera(new THREE.Vector2(px, py), camera)
+    return {
+      origin: [rc.ray.origin.x, rc.ray.origin.y, rc.ray.origin.z],
+      dir: [rc.ray.direction.x, rc.ray.direction.y, rc.ray.direction.z],
+    }
+  }
+
+  const dispose = (): void => {
+    if (disposed) return
+    disposed = true
+    unsub()
+    canvas.removeEventListener('pointerdown', onPointerDown, true)
+    canvas.removeEventListener('pointermove', onPointerMoveGlobal)
+    window.removeEventListener('pointerup', endDrag)
+    window.removeEventListener('keydown', stopKey, true)
+    clearHandles()
+    root.removeFromParent()
+    if ((window as any).__bf?.debugHandles) delete (window as any).__bf.debugHandles
+  }
+
+  return { dispose }
+}

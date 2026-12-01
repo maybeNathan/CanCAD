@@ -25,6 +25,10 @@ export type PrimitiveKind =
   | 'torus'
   | 'extrude'
   | 'group'
+  | 'pyramid'
+  | 'paraboloid'
+  | 'icosahedron'
+  | 'nut'
 
 export interface RecipeNode {
   kind: PrimitiveKind
@@ -44,6 +48,11 @@ export interface RecipeNode {
   profile?: number[][][]
   height?: number
   plane?: 'XY' | 'XZ'
+  // pyramid/nut: number of base sides
+  // paraboloid: revolution segments (default 32)
+  segments?: number
+  // nut: hole diameter ratio (default 0.4)
+  holeRatio?: number
   // Edge fillets/chamfers applied AFTER the node is built (post-boolean for groups).
   fillets?: FilletOp[]
 }

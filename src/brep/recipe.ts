@@ -10,17 +10,15 @@ const SUPPORTED_KINDS = new Set<string>([
   'box', 'cylinder', 'sphere', 'cone', 'torus',
   'halfSphere', 'polygon', 'star', 'heart', 'arrow', 'gear', 'tube', 'text',
   'wedge', 'roof', 'roundRoof',
+  'pyramid', 'icosahedron', 'nut',
 ])
 
 // Shape kinds that are NOT supported (with reason).
 const UNSUPPORTED: Record<string, string> = {
   mesh: 'imported mesh, not a parametric solid',
   screw: 'complex threaded geometry not yet supported',
-  nut: 'complex threaded geometry not yet supported',
   spring: 'helical sweep not yet supported',
-  paraboloid: 'revolved profile not yet supported',
-  icosahedron: 'hull geometry not yet supported',
-  pyramid: 'extrude-with-scale not yet supported',
+  paraboloid: 'curved revolve profile not yet supported for fillets',
 }
 
 /** Check if a node's subtree can be represented as B-rep. */
@@ -44,28 +42,9 @@ function _shapeSupport(node: ShapeNode): string | null {
     return UNSUPPORTED[node.kind] ?? `${node.kind} not supported`
   }
 
-  // Check for shape's built-in fillet params (not supported together with edge fillets)
-  if (node.fillets && node.fillets.length > 0) {
-    // Shape's own params: filletTop, filletBottom, edgeStyle, cornerRadius
-    const shapeParams = node.params
-    if (shapeParams.filletTop && Number(shapeParams.filletTop) > 0) {
-      return "remove the shape's filletTop param or use edge fillets"
-    }
-    if (shapeParams.filletBottom && Number(shapeParams.filletBottom) > 0) {
-      return "remove the shape's filletBottom param or use edge fillets"
-    }
-    if (shapeParams.cornerRadius && Number(shapeParams.cornerRadius) > 0) {
-      return "remove the shape's cornerRadius param or use edge fillets"
-    }
-    // edgeStyle with a non-default value
-    if (shapeParams.edgeStyle && shapeParams.edgeStyle !== 'round') {
-      return "remove the shape's edgeStyle param or use edge fillets"
-    }
-  }
-
-  // Check radius param for box (Corner Radius)
-  if (node.kind === 'box' && node.params.radius && Number(node.params.radius) > 0) {
-    return 'use edge fillets instead of Corner Radius'
+  // Threaded nut: complex geometry not yet supported
+  if (node.kind === 'nut' && node.params.threaded) {
+    return 'threaded nut not yet supported'
   }
 
   return null
@@ -143,8 +122,33 @@ function _buildShapeNode(
 
   const recipe = _kindToRecipe(node, transform)
 
-  // Include this node's own fillets
-  if (opts.includeOwnFillets && node.fillets && node.fillets.length > 0) {
+  // Convert shape's built-in edge params to FilletOps (prepend so they apply first)
+  const shapeFillets: FilletOp[] = []
+  const p = node.params
+  if (p.cornerRadius && Number(p.cornerRadius) > 0) {
+    shapeFillets.push({
+      edges: { kind: 'vertical' },
+      radius: Number(p.cornerRadius),
+      style: 'round',
+    })
+  }
+  if (p.filletTop && Number(p.filletTop) > 0) {
+    shapeFillets.push({
+      edges: { kind: 'top' },
+      radius: Number(p.filletTop),
+      style: (p.edgeStyle === 'chamfer' ? 'chamfer' : 'round') as 'round' | 'chamfer',
+    })
+  }
+  if (p.filletBottom && Number(p.filletBottom) > 0) {
+    shapeFillets.push({
+      edges: { kind: 'bottom' },
+      radius: Number(p.filletBottom),
+      style: (p.edgeStyle === 'chamfer' ? 'chamfer' : 'round') as 'round' | 'chamfer',
+    })
+  }
+  if (shapeFillets.length > 0) {
+    recipe.fillets = [...shapeFillets, ...(_filletFeaturesToOps(node.fillets, node.size) ?? [])]
+  } else if (opts.includeOwnFillets && node.fillets && node.fillets.length > 0) {
     recipe.fillets = _filletFeaturesToOps(node.fillets, node.size)
   }
 
@@ -269,6 +273,52 @@ function _kindToRecipe(node: ShapeNode, transform: NodeTransform): Recipe {
 
     case 'text':
       return _textRecipe(node)
+
+    case 'pyramid': {
+      const sides = node.params.sides
+      const recipe: Recipe = {
+        kind: 'pyramid',
+        size: [w, d, h],
+        transform,
+      }
+      if (sides && typeof sides === 'number' && sides > 0 && sides !== 4) {
+        recipe.sides = sides
+      }
+      return recipe
+    }
+
+    case 'paraboloid': {
+      const segments = node.params.segments
+      const recipe: Recipe = {
+        kind: 'paraboloid',
+        size: [w, d, h],
+        transform,
+      }
+      if (segments && typeof segments === 'number' && segments !== 32) {
+        recipe.segments = segments
+      }
+      return recipe
+    }
+
+    case 'icosahedron':
+      return {
+        kind: 'icosahedron',
+        size: [w, d, h],
+        transform,
+      }
+
+    case 'nut': {
+      // Same profile and same fit as the manifold nut (src/geometry/shapes/nut.ts): a hexagon with
+      // vertices at −30° + k·60° plus a round bore, then BOTH stretched together to the w×d footprint
+      // (so the preview and the filleted result are identical). Threaded nuts are rejected upstream.
+      const holeRatio = typeof node.params.holeRatio === 'number' ? Math.min(0.9, Math.max(0.1, node.params.holeRatio)) : 0.55
+      const R0 = 10
+      const hex: number[][] = []
+      for (let i = 0; i < 6; i++) { const a = (Math.PI / 3) * i - Math.PI / 6; hex.push([R0 * Math.cos(a), R0 * Math.sin(a)]) }
+      const bore: number[][] = []
+      for (let i = 0; i < 48; i++) { const a = (2 * Math.PI * i) / 48; bore.push([R0 * holeRatio * Math.cos(a), R0 * holeRatio * Math.sin(a)]) }
+      return { kind: 'extrude', size: [w, d, h], profile: _fitRings([hex, bore], w, d, false), height: h, plane: 'XY', transform }
+    }
 
     default:
       return {

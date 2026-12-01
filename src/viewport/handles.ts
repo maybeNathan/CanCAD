@@ -930,6 +930,9 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     // Yield to the Workplane tool (W): while it is active, face clicks set a
     // custom workplane instead of dragging handles.
     if ((window as any).__bf?.debugWorkplane?.()?.active) return
+    // Yield to the edge-pick tool: while picking fillet edges, pointer events
+    // belong to the edge lines, not the resize/rotate handles.
+    if ((window as any).__bf?.debugEdgePick?.()?.active) return
     const hit = hitTest(e)
     if (!hit) return
     e.stopImmediatePropagation()
@@ -960,6 +963,23 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
   const applySelection = (): void => {
     const state0 = useStore.getState()
     const sel = state0.selection
+    // While the edge-pick tool is active, the resize/rotate handles are
+    // suspended (they yield to edge clicking, like the workplane tool).
+    if ((window as any).__bf?.debugEdgePick?.()?.active) {
+      if (state.nodeId !== '' || state.meshes.length > 0) {
+        state.nodeId = ''
+        state.mode = ''
+        state.base = null
+        state.startDoc = null
+        state.started = false
+        state.hoverKind = ''
+        state.groupBox = null
+        hideAllLabels()
+        clearHandles()
+        scene.requestRender()
+      }
+      return
+    }
     let target = ''
     let mode: '' | 'single' | 'group' = ''
     if (sel.length === 1) {

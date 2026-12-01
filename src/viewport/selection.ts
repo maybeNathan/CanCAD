@@ -36,6 +36,7 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
   // ---------- Hover cursor ----------
   const onPointerMove = (e: PointerEvent): void => {
     if (dragState !== null) return
+    if ((window as any).__bf?.debugEdgePick?.()?.active) return
     const hits = pickMeshes(e)
     const hit = hits.length > 0 ? hits[0] : null
     if (!hit) {
@@ -235,6 +236,9 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
 
   const onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0) return
+    // Yield to the edge-pick tool: while picking fillet edges, mesh picking /
+    // marquee are suspended (edgePick.ts owns the pointer via capture=true).
+    if ((window as any).__bf?.debugEdgePick?.()?.active) return
     if (canvas.contains(e.target as Node) === false) return
     const toggle = e.shiftKey || e.ctrlKey || e.metaKey
     const hits = pickMeshes(e)

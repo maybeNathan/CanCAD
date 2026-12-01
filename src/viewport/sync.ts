@@ -211,7 +211,9 @@ export function createSync(scene: ViewportScene): ViewportSync {
       const node = doc.nodes[id]
       if (!node || node.hidden) continue
 
-      const hash = nodeHash(node, doc)
+      // Subtrees with fillets also depend on the async B-rep result (version bumps when it lands).
+      const baseHash = nodeHash(node, doc)
+      const hash = baseHash.includes('"fillets":[{') ? `${baseHash}|brep:${useBrepStore.getState().version}` : baseHash
       const existing = entries.get(id)
       const isSelected = selected.has(id)
       const hasOutline = existing?.selEdges != null

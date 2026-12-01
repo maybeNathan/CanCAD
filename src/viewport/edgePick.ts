@@ -236,6 +236,8 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
       e.preventDefault()
       if (state.selected.has(idx)) state.selected.delete(idx)
       else state.selected.add(idx)
+      // live update for the Inspector's draft panel
+      ;(window as any).__bf?.onEdgePickChange?.(getPickedRefs())
       applyColors()
       scene.requestRender()
     } else {

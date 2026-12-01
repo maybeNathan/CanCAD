@@ -434,6 +434,10 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
   }
 
   const layout = (): void => {
+    // Hide handles + labels while the edge picker is open (they'd cover the edges).
+    const picking = !!(window as any).__bf?.debugEdgePick?.()?.active
+    root.visible = !picking
+    if (picking) { hideAllLabels(); return }
     if (state.nodeId === '' || state.meshes.length === 0) return
     const s = state.mode === 'group' ? null : getShape()
     if (!s && state.mode !== 'group') return

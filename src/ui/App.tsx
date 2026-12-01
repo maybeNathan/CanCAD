@@ -5,6 +5,7 @@ import type { ShapeKind } from '../model/types'
 import { initKernel, getWasm } from '../geometry/kernel'
 import { SHAPES } from '../geometry/shapes'
 import { setBrepApi } from '../geometry/brepRouting'
+import { createBrepApi } from '../brep'
 import Viewport from '../viewport/Viewport'
 import Toolbar from './panels/Toolbar'
 import Outliner from './panels/Outliner'
@@ -20,6 +21,10 @@ import { newDesignId, setCurrentDesignId } from '../io/designId'
 // Expose for automated testing (harmless in all builds).
 // placeNewShape is bound to the live viewport scene here; Viewport registers
 // the scene on __bf.viewportScene during mount.
+// Real edge fillets: OpenCascade in a lazily-started worker (nothing loads until a node has fillets
+// or the user opens the edge picker).
+setBrepApi(createBrepApi())
+
 ;(window as any).__bf = {
   store: useStore,
   getState,

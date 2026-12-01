@@ -9,7 +9,7 @@ import { rotateAboutCenter } from '../../viewport/pivot'
 import { getBrepApi } from '../../geometry/brepRouting'
 import { useBrepStore } from '../../geometry/brepStore'
 import { newId } from '../../model/ids'
-import type { ShapeNode, GroupNode, Doc, ParamValue, FilletFeature, FilletEdges } from '../../model/types'
+import type { EdgeRef, ShapeNode, GroupNode, Doc, ParamValue, FilletFeature, FilletEdges } from '../../model/types'
 import './panels.css'
 
 // Collect all descendant shape ids from a group (recursive).
@@ -318,16 +318,23 @@ function FilletsSection({ node }: { node: ShapeNode }) {
     [],
   )
   const handlePickCancel = useCallback((): void => setDraft(null), [])
+  // Live picked-edge updates while the picker is open (keeps radius/style the user already set).
+  const handlePickChange = useCallback(
+    (refs: EdgeRef[]): void => setDraft((d) => (d ? { ...d, edges: { kind: 'refs', refs } } : d)),
+    [],
+  )
 
   // Subscribe to the one-shot pick result exposed by the viewport tool.
   useEffect(() => {
     ;(window as any).__bf.onEdgePickDone = handlePickDone
     ;(window as any).__bf.onEdgePickCancel = handlePickCancel
+    ;(window as any).__bf.onEdgePickChange = handlePickChange
     return () => {
+      delete (window as any).__bf.onEdgePickChange
       delete (window as any).__bf.onEdgePickDone
       delete (window as any).__bf.onEdgePickCancel
     }
-  }, [handlePickDone, handlePickCancel])
+  }, [handlePickDone, handlePickCancel, handlePickChange])
 
   const doc = useStore.getState().doc
   const api = getBrepApi()
@@ -335,6 +342,8 @@ function FilletsSection({ node }: { node: ShapeNode }) {
   const unsupported = !api || (support !== null && support.ok === false)
 
   const startPick = useCallback(async () => {
+    // Show the panel right away: pick edges in the viewport OR use a quick-select button.
+    setDraft({ edges: { kind: 'refs', refs: [] }, radius: 1, style: 'round' })
     const started = await (window as any).__bf?.startEdgePick?.(node.id)
     if (!started) {
       // Tool failed to start (no edges / unsupported): cancel the draft.
@@ -350,6 +359,8 @@ function FilletsSection({ node }: { node: ShapeNode }) {
       radius: draft.radius,
       style: draft.style,
     }
+    if (feature.edges.kind === 'refs' && feature.edges.refs.length === 0) return // nothing picked yet
+    ;(window as any).__bf?.stopEdgePick?.()
     updateNode(node.id, { fillets: [...(node.fillets ?? []), feature] })
     setDraft(null)
   }, [draft, node, updateNode])
@@ -428,15 +439,18 @@ function FilletsSection({ node }: { node: ShapeNode }) {
         </div>
       ))}
 
-      {/* Floating draft panel (rendered after startPick resolves the result). */}
+      {/* Fillet draft panel, in the Inspector flow right under the FILLETS section. */}
       {draft && (
         <div
+          className="bf-fillet-draft"
           style={{
-            position: 'absolute', left: 8, right: 8, top: 40,
-            background: '#fff', border: '1px solid #dde3ea', borderRadius: 6,
-            padding: 8, zIndex: 100, boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+            margin: '6px 10px 10px', background: '#f5f9ff', border: '1px solid #1e88ff', borderRadius: 6,
+            padding: 8,
           }}
         >
+          <div style={{ fontSize: 11, color: '#5b6b7c', marginBottom: 4 }}>
+            Click edges in the viewport, or use a quick-select:
+          </div>
           <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
             {draft.edges.kind === 'refs' ? `${draft.edges.refs.length} edge(s) selected` : `Quick-select: ${draft.edges.kind}`}
           </div>
@@ -479,7 +493,7 @@ function FilletsSection({ node }: { node: ShapeNode }) {
             <button className="bf-btn" style={{ flex: 1, background: '#1e88ff', color: '#fff', border: 'none' }} onClick={applyDraft}>
               Apply
             </button>
-            <button className="bf-btn" style={{ flex: 1 }} onClick={handlePickCancel}>
+            <button className="bf-btn" style={{ flex: 1 }} onClick={() => { ;(window as any).__bf?.stopEdgePick?.(); handlePickCancel() }}>
               Cancel
             </button>
           </div>

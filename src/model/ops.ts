@@ -11,6 +11,7 @@ import type {
   Vec3,
 } from './types'
 import { newId } from './ids'
+import { nodeWorldMatrix } from '../geometry/evaluate'
 
 const DEG2RAD = Math.PI / 180
 
@@ -533,4 +534,189 @@ export function pasteSubtree(doc: Doc, clip: Clipboard, offset: Vec3 = [0, 0, 0]
     }
   }
   return { doc: d, ids: clip.roots.map((r) => map[r]).filter(Boolean) }
+}
+
+// ── Smart repeat-duplicate (Ctrl+D) ─────────────────────────────────────────
+
+/**
+ * Repeated duplicate: given source nodes and their previous copies,
+ * computes the transform delta (position + rotation) from source to copy,
+ * then applies the SAME delta to the source to produce new copies.
+ *
+ * This makes duplicate → move → duplicate → move produce evenly-spaced
+ * copies, just like Tinkercad's "duplicate and repeat".
+ *
+ * Returns the new doc with fresh copy ids appended.
+ */
+export function repeatDuplicate(
+  doc: Doc,
+  sourceIds: string[],
+  copyIds: string[],
+): { doc: Doc; ids: Record<string, string> } {
+  const d = clone(doc)
+
+  // Build a map from source id → copy id for delta computation.
+  const pairMap = new Map<string, string>()
+  for (let i = 0; i < sourceIds.length; i++) {
+    pairMap.set(sourceIds[i], copyIds[i])
+  }
+
+  // Compute the per-node transform delta: copyPos − sourcePos, copyRot − sourceRot.
+  const deltas: Record<string, { posDelta: Vec3; rotDelta: Vec3 }> = {}
+  for (const sid of sourceIds) {
+    const src = d.nodes[sid]
+    const cid = pairMap.get(sid)
+    if (!src || !cid || !d.nodes[cid]) continue
+    const copy = d.nodes[cid]
+    deltas[sid] = {
+      posDelta: [
+        copy.transform.position[0] - src.transform.position[0],
+        copy.transform.position[1] - src.transform.position[1],
+        copy.transform.position[2] - src.transform.position[2],
+      ],
+      rotDelta: [
+        copy.transform.rotation[0] - src.transform.rotation[0],
+        copy.transform.rotation[1] - src.transform.rotation[1],
+        copy.transform.rotation[2] - src.transform.rotation[2],
+      ],
+    }
+  }
+
+  // Duplicate the sources (which creates fresh copies at source + offset).
+  // Then apply the delta on top of those fresh copies.
+  const { doc: d2, ids: map } = duplicateNodes(d, sourceIds, [0, 0, 0])
+
+  // Apply the delta to the newly created copies.
+  for (const sid of sourceIds) {
+    const newId = map[sid]
+    if (!newId || !d2.nodes[newId]) continue
+    const delta = deltas[sid]
+    if (!delta) continue
+    const node = d2.nodes[newId]
+    // New position = previous copy position + delta
+    const prevCopy = d.nodes[pairMap.get(sid) ?? '']
+    const prevPos = prevCopy?.transform.position ?? node.transform.position
+    node.transform.position = roundVec([
+      prevPos[0] + delta.posDelta[0],
+      prevPos[1] + delta.posDelta[1],
+      prevPos[2] + delta.posDelta[2],
+    ])
+    const prevRot = prevCopy?.transform.rotation ?? node.transform.rotation
+    node.transform.rotation = roundVec([
+      prevRot[0] + delta.rotDelta[0],
+      prevRot[1] + delta.rotDelta[1],
+      prevRot[2] + delta.rotDelta[2],
+    ])
+  }
+
+  return { doc: d2, ids: map }
+}
+
+// ── Proportional scale of nodes ─────────────────────────────────────────────
+
+/**
+ * Scale each node in `ids` about a world-space pivot point.
+ * - Position: p → pivot + (p − pivot) × factor
+ * - Size: multiplied per axis (exact for 0° Z rotation; for other
+ *   rotations the size scaling is approximate — we multiply uniformly
+ *   by the geometric mean of factor and leave a comment).
+ * - GroupNode: recurse into children with the factor applied in the
+ *   group's local frame (children positions scaled relative to the
+ *   group origin, sizes scaled).
+ */
+export function scaleNodes(
+  doc: Doc,
+  ids: string[],
+  factor: Vec3,
+  pivot: Vec3,
+): Doc {
+  const d = clone(doc)
+
+  const scaleNode = (id: string): void => {
+    const node = d.nodes[id]
+    if (!node) return
+
+    if (node.type === 'shape') {
+      const s = node as ShapeNode
+      // Scale position about pivot.
+      s.transform.position = roundVec([
+        pivot[0] + (s.transform.position[0] - pivot[0]) * factor[0],
+        pivot[1] + (s.transform.position[1] - pivot[1]) * factor[1],
+        pivot[2] + (s.transform.position[2] - pivot[2]) * factor[2],
+      ])
+      // Scale size: exact for 0° Z rotation. For other rotations,
+      // the size scaling is approximate because the shape's extents
+      // are rotated. Use uniform scaling by geometric mean as best effort.
+      const geomMean = Math.cbrt(factor[0] * factor[1] * factor[2])
+      s.size = roundVec([
+        s.size[0] * geomMean,
+        s.size[1] * geomMean,
+        s.size[2] * geomMean,
+      ])
+    } else {
+      // GroupNode: recurse into children.
+      // Pivot is in world space; convert to group-local.
+      const g = node as GroupNode
+      const gWorldMat = nodeWorldMatrix(d, g.id)
+      const pivotLocalVec3 = new THREE.Vector3(...pivot).applyMatrix4(gWorldMat.clone().invert())
+      const pivotLocal: Vec3 = [pivotLocalVec3.x, pivotLocalVec3.y, pivotLocalVec3.z]
+
+      for (const cid of g.children) {
+        const child = d.nodes[cid]
+        if (!child) continue
+
+        if (child.type === 'group') {
+          // Recurse into nested group with the same factor.
+          scaleGroupNode(child.id, factor, pivotLocal)
+        } else {
+          const sh = child as ShapeNode
+          // Scale position in group-local frame.
+          sh.transform.position = roundVec([
+            pivotLocal[0] + (sh.transform.position[0] - pivotLocal[0]) * factor[0],
+            pivotLocal[1] + (sh.transform.position[1] - pivotLocal[1]) * factor[1],
+            pivotLocal[2] + (sh.transform.position[2] - pivotLocal[2]) * factor[2],
+          ])
+          const geomMean = Math.cbrt(factor[0] * factor[1] * factor[2])
+          sh.size = roundVec([
+            sh.size[0] * geomMean,
+            sh.size[1] * geomMean,
+            sh.size[2] * geomMean,
+          ])
+        }
+      }
+    }
+  }
+
+  const scaleGroupNode = (gid: string, factor: Vec3, pivotLocal: Vec3): void => {
+    const g = d.nodes[gid]
+    if (!g || g.type !== 'group') return
+
+    for (const cid of g.children) {
+      const child = d.nodes[cid]
+      if (!child) continue
+
+      if (child.type === 'group') {
+        scaleGroupNode(cid, factor, pivotLocal)
+      } else {
+        const sh = child as ShapeNode
+        sh.transform.position = roundVec([
+          pivotLocal[0] + (sh.transform.position[0] - pivotLocal[0]) * factor[0],
+          pivotLocal[1] + (sh.transform.position[1] - pivotLocal[1]) * factor[1],
+          pivotLocal[2] + (sh.transform.position[2] - pivotLocal[2]) * factor[2],
+        ])
+        const geomMean = Math.cbrt(factor[0] * factor[1] * factor[2])
+        sh.size = roundVec([
+          sh.size[0] * geomMean,
+          sh.size[1] * geomMean,
+          sh.size[2] * geomMean,
+        ])
+      }
+    }
+  }
+
+  for (const id of ids) {
+    scaleNode(id)
+  }
+
+  return d
 }

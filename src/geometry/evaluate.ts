@@ -4,6 +4,7 @@
 // rebuild). Intermediate manifolds created inside evaluate are deleted.
 import * as THREE from 'three'
 import { getWasm } from './kernel'
+export { getWasm }
 import { SHAPES } from './shapes'
 import type { Doc, DocNode, GroupNode, ShapeNode, Vec3 } from '../model/types'
 

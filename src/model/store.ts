@@ -1,6 +1,6 @@
 // BoolForge v2 zustand store: doc, selection, clipboard, undo/redo history.
 import { create } from 'zustand'
-import type { Doc, DocNode, DocSettings } from './types'
+import type { Doc, DocNode, DocSettings, Vec3 } from './types'
 import { emptyDoc } from './types'
 import {
   alignNodes,
@@ -12,6 +12,8 @@ import {
   groupNodes,
   mirrorNodes,
   pasteSubtree,
+  repeatDuplicate,
+  scaleNodes,
   setHole,
   ungroupNode,
   updateNode as opUpdateNode,
@@ -27,6 +29,11 @@ interface BBox {
   max: [number, number, number]
 }
 
+export interface LastDuplicate {
+  sourceIds: string[]
+  copyIds: string[]
+}
+
 export interface StoreState {
   doc: Doc
   selection: string[]
@@ -35,6 +42,7 @@ export interface StoreState {
   future: { doc: Doc; selection: string[] }[]
   interacting: boolean
   pasteCount: number
+  lastDuplicate: LastDuplicate | null
 
   addShape: (init: AddShapeInit) => string
   updateNode: (id: string, patch: NodePatch) => void
@@ -49,6 +57,7 @@ export interface StoreState {
   mirror: (axis: 0 | 1 | 2) => void
   align: (axis: 0 | 1 | 2, mode: 'min' | 'center' | 'max', bboxes: Record<string, BBox>) => void
   dropToWorkplane: (bboxes: Record<string, BBox>) => void
+  scaleSelected: (factor: Vec3, pivot: Vec3) => void
   select: (ids: string[]) => void
   toggleSelect: (id: string) => void
   clearSelection: () => void
@@ -97,21 +106,24 @@ export const useStore = create<StoreState>((set, get) => {
     future: [],
     interacting: false,
     pasteCount: 0,
+    lastDuplicate: null,
 
     addShape: (init) => {
       const s = get()
       const { doc, id } = opAddShape(s.doc, init)
       if (!s.interacting) {
         const past = [...s.past, { doc: s.doc, selection: s.selection }].slice(-HISTORY_CAP)
-        set({ doc, past, future: [], selection: [id] })
+        set({ doc, past, future: [], selection: [id], lastDuplicate: null })
       } else {
-        set({ doc, selection: [id] })
+        set({ doc, selection: [id], lastDuplicate: null })
       }
       return id
     },
 
     updateNode: (id, patch) => {
       mutate((doc) => opUpdateNode(doc, id, patch))
+      // Moving/rotating the fresh copies keeps "duplicate and repeat" armed.
+      if (!get().lastDuplicate?.copyIds.includes(id)) set({ lastDuplicate: null })
     },
 
     updateNodes: (patches) => {
@@ -120,21 +132,43 @@ export const useStore = create<StoreState>((set, get) => {
         for (const [id, patch] of Object.entries(patches)) d = opUpdateNode(d, id, patch)
         return d
       })
+      const ld = get().lastDuplicate
+      if (!ld || !Object.keys(patches).every((id) => ld.copyIds.includes(id))) set({ lastDuplicate: null })
     },
 
     deleteSelected: () => {
       const ids = [...get().selection]
       if (ids.length === 0) return
       mutate((doc) => deleteNodes(doc, ids))
+      set({ lastDuplicate: null })
     },
 
     duplicateSelected: () => {
       const ids = [...get().selection]
       if (ids.length === 0) return
-      const { doc, ids: map } = duplicateNodes(get().doc, ids, [0, 0, 0])
+      const s = get()
+      const doc = s.doc
+
+      // Check if we can repeat: selection equals previous copyIds and lastDuplicate is set.
+      if (
+        s.lastDuplicate &&
+        s.lastDuplicate.copyIds.length === ids.length &&
+        s.lastDuplicate.copyIds.every((id, i) => id === ids[i])
+      ) {
+        // Smart repeat: apply the same transform delta again.
+        const { doc: d2, ids: map } = repeatDuplicate(doc, s.lastDuplicate.sourceIds, s.lastDuplicate.copyIds)
+        // repeatDuplicate's map is keyed by SOURCE id
+        const newIds = s.lastDuplicate.sourceIds.map((id) => map[id]).filter(Boolean)
+        applyDoc(d2)
+        set({ selection: newIds, lastDuplicate: { sourceIds: s.lastDuplicate.copyIds, copyIds: newIds } })
+        return
+      }
+
+      // Plain duplicate.
+      const { doc: d, ids: map } = duplicateNodes(doc, ids, [0, 0, 0])
       const newIds = ids.map((id) => map[id]).filter(Boolean)
-      applyDoc(doc)
-      set({ selection: newIds })
+      applyDoc(d)
+      set({ selection: newIds, lastDuplicate: { sourceIds: ids, copyIds: newIds } })
     },
 
     copy: () => {
@@ -148,7 +182,7 @@ export const useStore = create<StoreState>((set, get) => {
       const offset: [number, number, number] = [10 * (s.pasteCount + 1), 10 * (s.pasteCount + 1), 0]
       const { doc, ids } = pasteSubtree(s.doc, s.clipboard, offset)
       applyDoc(doc)
-      set({ selection: ids, pasteCount: s.pasteCount + 1 })
+      set({ selection: ids, pasteCount: s.pasteCount + 1, lastDuplicate: null })
     },
 
     group: () => {
@@ -156,7 +190,7 @@ export const useStore = create<StoreState>((set, get) => {
       if (ids.length < 1) return
       const result = groupNodes(get().doc, ids)
       applyDoc(result.doc)
-      set({ selection: [result.id] })
+      set({ selection: [result.id], lastDuplicate: null })
     },
 
     ungroup: () => {
@@ -167,31 +201,41 @@ export const useStore = create<StoreState>((set, get) => {
       if (!group || group.type !== 'group') return
       const childIds = [...group.children]
       applyDoc(ungroupNode(s.doc, gid))
-      set({ selection: childIds.filter((id) => get().doc.nodes[id] !== undefined) })
+      set({ selection: childIds.filter((id) => get().doc.nodes[id] !== undefined), lastDuplicate: null })
     },
 
     setHole: (hole) => {
       const ids = [...get().selection]
       if (ids.length === 0) return
       mutate((doc) => setHole(doc, ids, hole))
+      set({ lastDuplicate: null })
     },
 
     mirror: (axis) => {
       const ids = [...get().selection]
       if (ids.length === 0) return
       mutate((doc) => mirrorNodes(doc, ids, axis))
+      set({ lastDuplicate: null })
     },
 
     align: (axis, mode, bboxes) => {
       const ids = [...get().selection]
       if (ids.length === 0) return
       mutate((doc) => alignNodes(doc, ids, axis, mode, bboxes))
+      set({ lastDuplicate: null })
     },
 
     dropToWorkplane: (bboxes) => {
       const ids = [...get().selection]
       if (ids.length === 0) return
       mutate((doc) => dropToWorkplane(doc, ids, bboxes))
+      set({ lastDuplicate: null })
+    },
+
+    scaleSelected: (factor, pivot) => {
+      const ids = [...get().selection]
+      if (ids.length === 0) return
+      mutate((doc) => scaleNodes(doc, ids, factor, pivot))
     },
 
     select: (ids) => {
@@ -236,14 +280,14 @@ export const useStore = create<StoreState>((set, get) => {
     canRedo: () => get().future.length > 0,
 
     loadDoc: (doc) => {
-      set({ doc, past: [], future: [], selection: [], clipboard: null, pasteCount: 0 })
+      set({ doc, past: [], future: [], selection: [], clipboard: null, pasteCount: 0, lastDuplicate: null })
     },
 
     newDoc: () => {
       const s = get()
       const doc = emptyDoc()
       const past = [...s.past, { doc: s.doc, selection: s.selection }].slice(-HISTORY_CAP)
-      set({ doc, past, future: [], selection: [], clipboard: null, pasteCount: 0 })
+      set({ doc, past, future: [], selection: [], clipboard: null, pasteCount: 0, lastDuplicate: null })
     },
 
     setSettings: (patch) => {

@@ -340,3 +340,39 @@ describe('selection / load / new / settings', () => {
     expect(getState().past.length).toBe(pastLen)
   })
 })
+
+describe('duplicate and repeat (store flow)', () => {
+  const xOf = (id: string) => getState().doc.nodes[id].transform.position[0]
+  it('move the copy, Ctrl+D again → evenly spaced array', () => {
+    fresh()
+    useStore.setState({ lastDuplicate: null } as any)
+    const a = getState().addShape({ kind: 'box', size: [10, 10, 10], params: {}, color: '#f00' })
+    getState().select([a])
+    getState().duplicateSelected()
+    const c1 = getState().selection[0]
+    // user drags the copy (interaction path) 15 mm in +x
+    getState().beginInteraction()
+    getState().updateNodes({ [c1]: { transform: { position: [15, 0, 0], rotation: [0, 0, 0] } } as any })
+    getState().endInteraction()
+    getState().duplicateSelected()
+    const c2 = getState().selection[0]
+    expect(xOf(c2)).toBeCloseTo(30, 9)
+    getState().duplicateSelected()
+    const c3 = getState().selection[0]
+    expect(xOf(c3)).toBeCloseTo(45, 9)
+    expect(getState().doc.rootOrder.length).toBe(4)
+  })
+  it('an unrelated edit disarms the repeat', () => {
+    fresh()
+    useStore.setState({ lastDuplicate: null } as any)
+    const a = getState().addShape({ kind: 'box', size: [10, 10, 10], params: {}, color: '#f00' })
+    getState().select([a])
+    getState().duplicateSelected()
+    const c1 = getState().selection[0]
+    getState().updateNode(c1, { transform: { position: [15, 0, 0], rotation: [0, 0, 0] } } as any)
+    getState().updateNode(a, { color: '#0f0' })
+    getState().select([c1])
+    getState().duplicateSelected()
+    expect(xOf(getState().selection[0])).toBeCloseTo(15, 9) // plain duplicate in place
+  })
+})

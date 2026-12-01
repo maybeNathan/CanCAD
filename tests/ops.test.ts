@@ -12,6 +12,8 @@ import {
   groupNodes,
   mirrorNodes,
   pasteSubtree,
+  repeatDuplicate,
+  scaleNodes,
   setHole,
   ungroupNode,
   updateNode,
@@ -512,5 +514,90 @@ describe('getChildren', () => {
     expect(getChildren(doc, null)).toEqual(['g'])
     expect(getChildren(doc, 'g')).toEqual(['c1', 'c2'])
     expect(getChildren(doc, 'c1')).toEqual([])
+  })
+})
+
+// ── repeatDuplicate ─────────────────────────────────────────────────────────
+
+describe('repeatDuplicate', () => {
+  it('computes delta from source→copy and applies to new copies', () => {
+    const doc = docWith([shape('a', 'box', [5, 5, 5], { position: [0, 0, 0] })], ['a'])
+    // Simulate: source at [0,0,0], copy at [10,0,0]
+    const copy = shape('a_copy', 'box', [5, 5, 5], { position: [10, 0, 0] })
+    const d1 = docWith([doc.nodes['a'], copy], ['a', 'a_copy'])
+    const { doc: d2, ids: map } = repeatDuplicate(d1, ['a'], ['a_copy'])
+    // New copy should be at [20, 0, 0] (same delta applied again)
+    expect(d2.nodes[map['a']].transform.position).toEqual([20, 0, 0])
+    // Originals untouched
+    expect(d1.nodes['a'].transform.position).toEqual([0, 0, 0])
+    expect(d1.nodes['a_copy'].transform.position).toEqual([10, 0, 0])
+  })
+
+  it('handles rotation deltas', () => {
+    const doc = docWith([shape('a', 'box', [5, 5, 5], { position: [0, 0, 0], rotation: [0, 0, 0] })], ['a'])
+    const copy = shape('a_copy', 'box', [5, 5, 5], { position: [10, 0, 0], rotation: [0, 0, 45] })
+    const d1 = docWith([doc.nodes['a'], copy], ['a', 'a_copy'])
+    const { doc: d2, ids: map } = repeatDuplicate(d1, ['a'], ['a_copy'])
+    const newCopy = d2.nodes[map['a']]
+    expect(newCopy.transform.position).toEqual([20, 0, 0])
+    expect(newCopy.transform.rotation).toEqual([0, 0, 90]) // 45 + 45
+  })
+
+  it('works with multiple nodes', () => {
+    const a = shape('a', 'box', [5, 5, 5], { position: [0, 0, 0] })
+    const b = shape('b', 'box', [3, 3, 3], { position: [5, 0, 0] })
+    const doc = docWith([a, b], ['a', 'b'])
+    const aCopy = shape('a_c', 'box', [5, 5, 5], { position: [10, 0, 0] })
+    const bCopy = shape('b_c', 'box', [3, 3, 3], { position: [15, 0, 0] })
+    const d1 = docWith([a, b, aCopy, bCopy], ['a', 'b', 'a_c', 'b_c'])
+    const { doc: d2, ids: map } = repeatDuplicate(d1, ['a', 'b'], ['a_c', 'b_c'])
+    expect(d2.nodes[map['a']].transform.position).toEqual([20, 0, 0])
+    expect(d2.nodes[map['b']].transform.position).toEqual([25, 0, 0])
+  })
+})
+
+// ── scaleNodes ────────────────────────────────────────────────────────────────
+
+describe('scaleNodes', () => {
+  it('scales position about pivot for a shape', () => {
+    const doc = docWith([shape('a', 'box', [10, 10, 10], { position: [10, 0, 0] })], ['a'])
+    const d = scaleNodes(doc, ['a'], [2, 2, 2], [0, 0, 0])
+    // p' = pivot + (p - pivot) * factor = [0] + ([10,0,0] - [0]) * 2 = [20, 0, 0]
+    expect(d.nodes['a'].transform.position).toEqual([20, 0, 0])
+  })
+
+  it('scales size by geometric mean of factors', () => {
+    const doc = docWith([shape('a', 'box', [10, 10, 10], { position: [0, 0, 0] })], ['a'])
+    const d = scaleNodes(doc, ['a'], [2, 2, 2], [0, 0, 0])
+    // geometric mean of [2,2,2] = 2
+    expect(d.nodes['a'].size).toEqual([20, 20, 20])
+  })
+
+  it('scales about an arbitrary pivot', () => {
+    const doc = docWith([shape('a', 'box', [10, 10, 10], { position: [10, 10, 10] })], ['a'])
+    const d = scaleNodes(doc, ['a'], [2, 2, 2], [5, 5, 5])
+    // p' = [5] + ([10,10,10] - [5]) * 2 = [5] + [10,10,10] = [15,15,15]
+    expect(d.nodes['a'].transform.position).toEqual([15, 15, 15])
+  })
+
+  it('scales group children in group-local frame', () => {
+    const g: GroupNode = {
+      id: 'g',
+      name: 'G',
+      parentId: null,
+      type: 'group',
+      children: ['c'],
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0] },
+      color: '#fff',
+      hole: false,
+      hidden: false,
+      locked: false,
+    }
+    const doc = docWith([g, shape('c', 'box', [2, 2, 2], { parentId: 'g', position: [10, 0, 0] })], ['g'])
+    const d = scaleNodes(doc, ['g'], [2, 2, 2], [0, 0, 0])
+    // Child position in group frame: [10,0,0] * 2 = [20, 0, 0]
+    expect(d.nodes['c'].transform.position).toEqual([20, 0, 0])
+    // Child size scaled by geometric mean = 2
+    expect(d.nodes['c'].size).toEqual([4, 4, 4])
   })
 })

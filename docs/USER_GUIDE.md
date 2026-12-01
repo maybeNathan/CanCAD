@@ -24,7 +24,7 @@ Supported shapes: box, cylinder, sphere, cone, torus, wedge, pyramid, tube, half
 
 Once selected, use the **gizmo** to move objects:
 
-1. Press **W** or **G** to activate the move gizmo. Handles appear on the viewport.
+1. Press **G** or click the move gizmo button to activate the move gizmo. Handles appear on the viewport.
 2. **Drag** a handle to move along that axis. Dragging on the workplane moves in X/Y.
 3. The **lift cone** (green axis) moves in Z.
 4. Use **arrow keys** to nudge: Left/Right for X, Up/Down for Y. **Ctrl+Up/Down** for Z. Hold **Shift** for 10× faster nudge.
@@ -37,7 +37,7 @@ Once selected, use the **gizmo** to move objects:
 
 ## Rotating
 
-1. Press **E** or **R** to activate the rotate gizmo.
+1. Press **E** or click the rotate gizmo button to activate the rotate gizmo.
 2. **Drag** a coloured arc to rotate about that axis. Rotations happen about the object's **bounding box center**.
 3. In the **Inspector**, change the **Rotation (deg)** X/Y/Z values directly.
 
@@ -74,9 +74,55 @@ The Inspector's **Align** section provides a 3×3 grid:
 
 The **Mirror** section has X, Y, Z buttons to mirror selected objects across the corresponding world axis.
 
-## Workplane and Ruler
+## Rounding edges
 
-The workplane is the XY grid at z = 0. Use **D** to drop selected objects onto the workplane (sets minimum Z to 0). The grid step (snap distance) is controlled by the grid step selector in the toolbar.
+There are two ways to round edges in BoolForge:
+
+### Quick edge rounding (per-shape EDGES params)
+
+Some shapes (box, cylinder, prism, star, etc.) have built-in **Edge** parameters shown in the Inspector under an **Edges** section:
+
+- **Top edge radius** — rounds the top perimeter of the shape.
+- **Bottom edge radius** — rounds the bottom perimeter.
+- **Edge style** — choose between "round" (quarter-circle profile) or "chamfer" (45° bevel).
+
+These are fast, synchronous changes that work entirely within the manifold kernel. Set a radius and the shape updates instantly.
+
+### Real edge fillets and chamfers (FILLETS section)
+
+For precise control over *which* edges get rounded, the **FILLETS** section in the Inspector uses the OpenCascade B-rep kernel:
+
+1. Click **+ Fillet edges** in the FILLETS section. A floating panel appears with:
+   - **Quick-select buttons**: All, Top, Bottom, Vertical — instantly selects edges by orientation.
+   - **Edge picker**: Click edges directly in the 3D viewport to add them to the fillet.
+   - **Radius** field — the fillet/chamfer size in mm (default 1 mm).
+   - **Round / Chamfer** toggle — choose the edge profile.
+2. Click **Apply** to create the fillet feature. The shape recomputes with the rounded edges.
+3. You can add multiple fillet features to the same shape, each on different edges.
+
+**Editing existing fillets:**
+- Change the radius by typing a new value in the radius field next to each fillet.
+- Remove a fillet by clicking the × button.
+
+**What "computing fillets…" means:**
+The B-rep fillet computation runs in a background Web Worker (loading the OpenCascade kernel). While computing, the shape displays as a placeholder (unfilleted). Once the worker finishes, the viewport updates to show the actual rounded edges. You can continue working during this time.
+
+**Which shapes support fillets:**
+box, cylinder, sphere, cone, torus, halfSphere, n-sided prism, star, heart, arrow, gear, tube, text, wedge, roof, roundRoof.
+
+**Error messages you may see:**
+- "imported mesh, not a parametric solid" — imported mesh shapes cannot be filleted.
+- "complex threaded geometry not yet supported" — screw and nut shapes.
+- "helical sweep not yet supported" — spring shapes.
+- "remove the shape's filletTop param or use edge fillets" — if the shape has conflicting built-in edge rounding params, remove them before using the FILLETS section.
+
+## Workplane tool
+
+The **Workplane tool** lets you snap objects to the workplane (z = 0). Activate it by pressing **W** or clicking the Workplane button in the toolbar. When active, selected objects drop so their bottom sits flush on the workplane grid. Press **W** again or click the button to deactivate.
+
+## Ruler tool
+
+The **Ruler tool** lets you measure distances between points in the scene. Activate it by pressing **R** or clicking the Ruler button in the toolbar. When active, click two points in the viewport to display the distance between them. Press **R** again or click the button to deactivate.
 
 ## View Controls
 
@@ -99,16 +145,26 @@ Imported meshes appear in the shape library under "Imported" and are stored as a
 
 ## Export
 
-Export buttons in the toolbar:
+Use the **Export** dropdown in the toolbar to save your design:
 
-- **STL**: exports all visible solids as a single STL file (ready for 3D printing).
-- **OBJ**: exports geometry with normals.
-- **3MF**: exports the full document including colours.
-- **Per-part ZIP**: downloads each top-level object as a separate file.
+- **STL** — exports all visible solids as a single binary STL file. The most widely supported format for 3D printing; use this for most slicers.
+- **STL ASCII** — same as STL but in ASCII text format. Larger file size, useful for debugging or simple text-based processing.
+- **OBJ** — exports geometry with vertex normals as a single OBJ file. Good for importing into other 3D applications.
+- **OBJ + MTL (ZIP)** — exports geometry with per-part MTL material files in a ZIP archive. Each part gets its own OBJ and MTL file.
+- **3MF** — exports the full document as a 3MF file. 3MF is a modern format that preserves structure and colours.
+- **3MF (COLORS, PER PART)** — exports each top-level object as a separate 3MF file with its colour preserved. Useful when you need individual files with accurate colours.
+- **STL PER PART (ZIP)** — exports each top-level object as a separate STL file in a ZIP archive. Useful when printing multiple parts separately.
+- **STEP (.step)** — exports the full B-rep geometry as a STEP file. STEP preserves exact solid geometry (not just mesh triangles), making it ideal for CNC machining, CAD interchange, or engineering documentation. When shapes have B-rep fillets, BoolForge waits for those fillets to finish computing before exporting, so the STEP file includes all rounded edges.
+
+**When to use which:**
+- **3D printing**: STL (binary) for most slicers; 3MF if your slicer supports it (preserves colours and structure).
+- **CAD interchange / CNC**: STEP — preserves exact B-rep geometry including fillets.
+- **Other 3D apps**: OBJ for general compatibility; 3MF for colour preservation.
+- **Multiple parts**: STL per-part ZIP or OBJ+MTL ZIP.
 
 ## Designs Dashboard and Autosave
 
-BoolForge autosaves your current design to the browser's local storage. The **Designs** dashboard (accessible from the toolbar) shows all your saved designs. Click a design to load it; click the "+" button to start a new one.
+BoolForge autosaves your current design to the browser's local storage. The **Designs** dashboard (accessible from the "My designs" button in the toolbar) shows all your saved designs. Click a design to load it; click the "+" button to start a new one.
 
 ## Keyboard Shortcut Reference
 
@@ -125,8 +181,10 @@ BoolForge autosaves your current design to the browser's local storage. The **De
 | Ctrl/⌘ + Shift + G | Ungroup |
 | Ctrl/⌘ + A | Select all |
 | H | Toggle Hole / Solid |
-| W / G | Gizmo: move |
-| E / R | Gizmo: rotate |
+| W | Workplane tool |
+| G | Gizmo: move |
+| E | Gizmo: rotate |
+| R | Ruler tool |
 | F | Frame selection (or home view) |
 | D | Drop to workplane |
 | Arrow keys | Nudge X/Y (Shift = 10×) |
@@ -139,7 +197,7 @@ BoolForge autosaves your current design to the browser's local storage. The **De
 
 | Action | Control |
 |--------|---------|
-| Select / drag / marquee | Left click |
+| Select / drag / marquee select | Left click |
 | Orbit camera | Right-drag |
 | Pan | Middle-click or Shift+Right-drag |
 | Zoom | Scroll wheel |

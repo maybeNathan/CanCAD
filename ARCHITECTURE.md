@@ -21,7 +21,7 @@ align/mirror/duplicate, and export STL/OBJ/3MF for printing.
 ```
 src/
   model/
-    types.ts        Doc / Node / ShapeKind types (the contract — change only with orchestrator approval)
+    types.ts        Doc / Node / ShapeKind / FilletFeature types (the contract — change only with orchestrator approval)
     store.ts        zustand store: doc, selection, clipboard, history (undo/redo), all mutating actions
     ops.ts          pure doc → doc functions (group, ungroup, align, mirror, duplicate…) used by store
     ids.ts          id generation
@@ -30,18 +30,41 @@ src/
     shapes/         one file per ShapeKind: export const def: ShapeDef  (see types.ts)
     shapes/index.ts registry: SHAPES: Record<ShapeKind, ShapeDef>
     evaluate.ts     evaluateNode(doc, id) → Manifold in world space; groups = union(solids) − union(holes); cached
+    brepRouting.ts  requestBrepMesh(doc, id) → MeshAsset | null — cache + dedupe + in-flight dedupe for B-rep fillets
+    brepStore.ts    zustand store: version, pending count, per-node errors
+    fillet.ts       roundedPrism() — manifold-based edge rounding for extruded profiles (legacy, shape params)
   viewport/
     Viewport.tsx    React wrapper; owns the THREE renderer
     scene.ts        Z-up scene, lights, workplane grid (mm), camera + OrbitControls, view presets
     selection.ts    raycast pick, shift-multi-select, marquee select
     gizmo.ts        TransformControls + snap; drag-on-workplane move
+    keyboard.ts     Global keyboard shortcuts (move/rotate gizmo, workplane tool, ruler tool, nudge, drop…)
   ui/
     App.tsx         layout: Toolbar (top), Viewport (center), ShapeLibrary + Inspector (right), Outliner (left)
-    Toolbar.tsx  ShapeLibrary.tsx  Inspector.tsx  Outliner.tsx  …
+    Toolbar.tsx  ShapeLibrary.tsx  Inspector.tsx  Outliner.tsx  ShortcutHelp.tsx  …
+  brep/
+    api.ts          BrepApi interface: supported(), mesh(), edges(), step()
+    index.ts        createBrepApi() — browser (worker) + createNodeBrepApi() — node (direct)
+    protocol.ts     Message protocol: Recipe, FilletOp, EdgeSelector, EdgeInfo, SpikeReport
+    worker.ts       OpenCascade Web Worker (init, build, edges, status)
+    client.ts       Lazy worker client: brepStatus, brepBuild, brepEdges, brepStep
+    core.ts         OC init, buildMesh, listEdges, exportStep (shared between worker and node impl)
+    recipe.ts       buildRecipe(doc, id) — Doc subtree → B-rep Recipe; brepSupport(); supported/unsupported kinds
+    edgeRefs.ts     EdgeRef helpers
   io/
-    stl.ts obj.ts threemf.ts project.ts autosave.ts
-tests/              vitest unit tests (pure modules: ops, shapes, evaluate, io)
-e2e/                playwright scripts (scripts/shot.mjs harness)
+    stl.ts          STL binary/ASCII reader & writer
+    obj.ts          OBJ reader & writer
+    threemf.ts      3MF reader & writer
+    project.ts      BoolForge project (JSON) serialize / parse
+    exportDoc.ts    exportDoc(doc, format) → Blob — STL, OBJ, 3MF, STEP, per-part ZIP
+    zip.ts          writeZip() — STORE-only ZIP builder (no deps)
+    svg.ts          SVG import: parseSVGToContours → MeshAsset
+    browser.ts      pickFile(), downloadBlob()
+    autosave.ts     LocalStorage autosave
+examples/           JSON design examples (gearPair, ring, phoneStand, keychain, organizer, halfPipe)
+tests/              vitest unit tests (pure modules: ops, shapes, evaluate, io, brep)
+e2e/                playwright scripts (scripts/shot.mjs harness, acceptance/*.mjs scenarios)
+scripts/            verify-deploy.sh, shot.mjs, e2e.sh, brep-smoke.mjs
 ```
 
 ## Group / Hole semantics (Tinkercad-compatible)
@@ -64,3 +87,53 @@ node scripts/shot.mjs shots/x.png   # headless screenshot (WebGL via SwiftShader
 STEPS=/path/steps.mjs node scripts/shot.mjs shots/x.png   # run scripted UI steps first
 ```
 The in-app browser pane has no WebGL; use the Playwright harness for visual checks.
+
+---
+
+## B-rep fillets
+
+### Data model
+
+- **`NodeBase.fillets`** — optional `FilletFeature[]` on any `DocNode`. Each feature stores:
+  - `id` — unique string
+  - `edges` — `FilletEdges`: one of `{kind: 'all'}`, `{kind: 'top'}`, `{kind: 'bottom'}`, `{kind: 'vertical'}`, or `{kind: 'refs', refs: EdgeRef[]}` for user-picked edges.
+  - `radius` — mm
+  - `style` — `'round'` or `'chamfer'`
+- **`EdgeRef`** — stable reference to one edge in the node's local frame:
+  - For `ShapeNode`: `mid` is **normalized by shape size** (`mid[i] / size[i]`) so the reference survives resizing.
+  - For `GroupNode`: `mid` is raw local mm.
+  - `dir` is the unit edge direction (sign-insensitive).
+
+### Flow: evaluate → B-rep → mesh
+
+1. **Detect** — in `evaluateWorld` (evaluate.ts), check if a node has `fillets` and the kernel is manifold (which can't fillet).
+2. **Placeholder-then-swap** — build and return the unfilleted mesh immediately via the existing manifold pipeline (fast, synchronous). Then call `brepRouting.requestBrepMesh(doc, id)` which hits the OpenCascade worker asynchronously. When the promise resolves, the viewport cache (keyed on `brepStore.version`) refreshes and the filleted mesh replaces the placeholder.
+3. **Routing** — `brepRouting.ts` provides:
+   - `requestBrepMesh(doc, id)` — returns cached `MeshAsset` immediately, or kicks off the worker build (deduped by subtree content hash) and returns `null`.
+   - `flushBrep(doc)` — awaited by export; resolves once every pending fillet build finishes.
+   - `subtreeHash(doc, id)` — content hash of the node subtree (including fillets and referenced asset ids).
+4. **B-rep API** — `src/brep/api.ts` defines `BrepApi` (supported, mesh, edges, step). The browser implementation (`createBrepApi` in `src/brep/index.ts`) routes through the OpenCascade worker via `client.ts`.
+5. **Worker** — `src/brep/worker.ts` runs replicad on top of `replicad-opencascadejs` (OpenCascade wasm). It accepts JSON recipes, builds the shape, applies fillets/chamfers, tessellates back to a triangle mesh, and returns it.
+6. **Tessellated mesh → manifold** — the returned `MeshAsset` (positions + indices) is fed back into the manifold pipeline as that node's local geometry. Nodes without fillets never touch OpenCascade.
+7. **brepStore.version** — bumps whenever a filleted mesh resolves (or an error occurs), so the viewport / evaluate cache can refresh. `pending` counts in-flight builds; `errors` holds per-node failure messages shown in the Inspector.
+8. **Timeouts** — the worker client uses a 60-second timeout for `brepBuild` / `brepEdges` / `brepStep`.
+9. **Radius clamp** — the worker clamps fillet radius so the inset profile still exists (binary search on offset).
+
+### Supported shape kinds (src/brep/recipe.ts)
+
+**Supported:** box, cylinder, sphere, cone, torus, halfSphere, polygon (n-sided prism), star, heart, arrow, gear, tube, text, wedge, roof, roundRoof.
+
+**Unsupported (with reason):**
+- `mesh` — imported mesh, not a parametric solid
+- `screw` — complex threaded geometry not yet supported
+- `nut` — complex threaded geometry not yet supported
+- `spring` — helical sweep not yet supported
+- `paraboloid` — revolved profile not yet supported
+- `icosahedron` — hull geometry not yet supported
+- `pyramid` — extrude-with-scale not yet supported
+
+When an unsupported shape is filleted, the Inspector shows the reason (e.g. "imported mesh, not a parametric solid"). If a supported shape has conflicting built-in edge params (filletTop, filletBottom, cornerRadius, edgeStyle), the error says "remove the shape's filletTop param or use edge fillets".
+
+### STEP export
+
+`BrepApi.step(doc, ids)` exports the given top-level nodes as a STEP file (world frame, with all fillets). The worker builds each node's recipe in world frame and calls `exportStep`. Export waits for any pending fillets via `flushBrep(doc)` before writing.

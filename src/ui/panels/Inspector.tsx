@@ -309,6 +309,8 @@ function FilletsSection({ node }: { node: ShapeNode | GroupNode }) {
     edges: FilletEdges
     radius: number
     style: 'round' | 'chamfer'
+    /** Id of the existing fillet being edited (Apply replaces it in place). */
+    editingId?: string
   } | null>(null)
 
   // The pick result (refs or quick-select kind) arrives after the viewport
@@ -351,17 +353,63 @@ function FilletsSection({ node }: { node: ShapeNode | GroupNode }) {
     }
   }, [node.id])
 
+  // Edit an existing fillet's edges: reopen the picker pre-selected with that
+  // fillet's edges (refs matched by nearest world mid; quick kinds by position).
+  const startEdit = useCallback(async (f: FilletFeature): Promise<void> => {
+    setDraft({ edges: f.edges, radius: f.radius, style: f.style, editingId: f.id })
+    const started = await (window as any).__bf?.startEdgePick?.(node.id)
+    if (!started) {
+      ;(window as any).__bf?.onEdgePickCancel?.()
+      return
+    }
+    // For ref-based fillets: match the stored refs to the picker's edges by
+    // nearest world midpoint, then pre-select those edges.
+    if (f.edges.kind === 'refs' && f.edges.refs.length > 0) {
+      const info = (window as any).__bf?.debugEdgePick?.()
+      if (!info || !info.edges || info.edges.length === 0) return
+      const doc = useStore.getState().doc
+      const n = doc.nodes[node.id]
+      const isShape = n && n.type === 'shape'
+      const sz = isShape ? (n as ShapeNode).size : [1, 1, 1]
+      const pre: number[] = []
+      for (const r of f.edges.refs) {
+        // Denormalize the stored ref mid (shape refs are normalized by size).
+        const denorm: [number, number, number] = isShape
+          ? [r.mid[0] * sz[0], r.mid[1] * sz[1], r.mid[2] * sz[2]]
+          : [r.mid[0], r.mid[1], r.mid[2]]
+        let best = -1
+        let bestD = Infinity
+        for (const e of info.edges) {
+          const dd =
+            Math.abs(e.worldMid[0] - denorm[0]) +
+            Math.abs(e.worldMid[1] - denorm[1]) +
+            Math.abs(e.worldMid[2] - denorm[2])
+          if (dd < bestD) { bestD = dd; best = e.index }
+        }
+        if (best >= 0 && !pre.includes(best)) pre.push(best)
+      }
+      ;(window as any).__bf?.debugEdgePick?.(pre)
+    }
+    // Quick kinds (all/top/bottom/vertical) keep their draft edges unchanged.
+  }, [node.id])
+
   const applyDraft = useCallback(() => {
     if (!draft) return
+    if (draft.edges.kind === 'refs' && draft.edges.refs.length === 0) return // nothing picked yet
     const feature: FilletFeature = {
-      id: newId('f'),
+      // Keep the same id when editing an existing fillet (replaces it in place).
+      id: draft.editingId ?? newId('f'),
       edges: draft.edges,
       radius: draft.radius,
       style: draft.style,
     }
-    if (feature.edges.kind === 'refs' && feature.edges.refs.length === 0) return // nothing picked yet
-    ;(window as any).__bf?.stopEdgePick?.()
-    updateNode(node.id, { fillets: [...(node.fillets ?? []), feature] })
+    const existing = node.fillets ?? []
+    const next = draft.editingId
+      ? existing.map((f) => (f.id === draft.editingId ? feature : f))
+      : [...existing, feature]
+    updateNode(node.id, { fillets: next })
+    // Keep the picker open after applying: the user closes it with Cancel
+    // (or Esc) when they are done picking more edges.
     setDraft(null)
   }, [draft, node, updateNode])
 
@@ -430,6 +478,14 @@ function FilletsSection({ node }: { node: ShapeNode | GroupNode }) {
           />
           <button
             className="bf-btn-icon"
+            onClick={() => startEdit(f)}
+            title="Edit edges"
+            style={{ fontSize: 14, lineHeight: '14px' }}
+          >
+            ✎
+          </button>
+          <button
+            className="bf-btn-icon"
             onClick={() => removeFillet(f.id)}
             title="Remove fillet"
             style={{ fontSize: 14, lineHeight: '14px' }}
@@ -449,7 +505,7 @@ function FilletsSection({ node }: { node: ShapeNode | GroupNode }) {
           }}
         >
           <div style={{ fontSize: 11, color: '#5b6b7c', marginBottom: 4 }}>
-            Click edges in the viewport, or use a quick-select:
+            {draft.editingId ? 'Editing fillet edges — click to toggle, then Apply replaces it:' : 'Click edges in the viewport, or use a quick-select:'}
           </div>
           <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
             {draft.edges.kind === 'refs' ? `${draft.edges.refs.length} edge(s) selected` : `Quick-select: ${draft.edges.kind}`}
@@ -491,7 +547,7 @@ function FilletsSection({ node }: { node: ShapeNode | GroupNode }) {
           </div>
           <div style={{ display: 'flex', gap: 4, marginTop: 8 }}>
             <button className="bf-btn" style={{ flex: 1, background: '#1e88ff', color: '#fff', border: 'none' }} onClick={applyDraft}>
-              Apply
+              {draft.editingId ? 'Apply changes' : 'Apply'}
             </button>
             <button className="bf-btn" style={{ flex: 1 }} onClick={() => { ;(window as any).__bf?.stopEdgePick?.(); handlePickCancel() }}>
               Cancel

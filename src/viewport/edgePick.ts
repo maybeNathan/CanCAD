@@ -24,8 +24,9 @@ const HOVER_COLOR = new THREE.Color(THEME.selection) // #1e88ff
 const SELECTED_COLOR = new THREE.Color('#ff8a00')
 
 export interface EdgePick {
-  /** Start picking edges on `nodeId`. No-op (returns false) if no API or unsupported. */
-  start(nodeId: string): Promise<boolean>
+  /** Start picking edges on `nodeId`. `preselect` (indices) are selected immediately.
+   *  No-op (returns false) if no API or unsupported. */
+  start(nodeId: string, preselect?: number[]): Promise<boolean>
   stop(): void
   /** Apply: stop and deliver the picked EdgeRefs to the Inspector. */
   apply(): void
@@ -125,7 +126,7 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     }
   }
 
-  const buildLines = async (nodeId: string, edges: PickEdge[]): Promise<void> => {
+  const buildLines = async (nodeId: string, edges: PickEdge[], preselect: number[] = []): Promise<void> => {
     const doc = useStore.getState().doc
     const worldMat = nodeWorldMatrix(doc, nodeId)
     state = {
@@ -136,7 +137,7 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
         b: new THREE.Vector3(e.b[0], e.b[1], e.b[2]).applyMatrix4(worldMat),
         mid: new THREE.Vector3(e.mid[0], e.mid[1], e.mid[2]).applyMatrix4(worldMat),
       })),
-      selected: new Set(),
+      selected: new Set(preselect.filter((i) => i >= 0 && i < edges.length)),
       hover: -1,
       lines: [],
     }
@@ -157,7 +158,7 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     scene.requestRender()
   }
 
-  const start = async (nodeId: string): Promise<boolean> => {
+  const start = async (nodeId: string, preselect: number[] = []): Promise<boolean> => {
     if (disposed || state) return false
     const api = getBrepApi()
     const doc = useStore.getState().doc
@@ -177,7 +178,13 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     if (!useStore.getState().selection.includes(nodeId)) {
       useStore.getState().select([nodeId])
     }
-    await buildLines(nodeId, edges)
+    await buildLines(nodeId, edges, preselect)
+    if (preselect.length > 0) {
+      applyColors()
+      scene.requestRender()
+      // Live update so the Inspector's draft panel shows the pre-selection.
+      ;(window as any).__bf?.onEdgePickChange?.(getPickedRefs())
+    }
     return true
   }
 

@@ -20,6 +20,7 @@ export const def: ShapeDef = {
     const poly = regularPolygon(sides, r, Math.PI / 2)
     const cs = contour(wasm, poly)
     const m = cs.extrude(h)
+    cs.delete()
     return applyMirror(fitToSize(m, size), params)
   },
 }

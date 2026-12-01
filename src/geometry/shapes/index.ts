@@ -17,6 +17,9 @@ import { def as roundRoof } from './roundRoof'
 import { def as icosahedron } from './icosahedron'
 import { def as gear } from './gear'
 import { def as arrow } from './arrow'
+import { def as screw } from './screw'
+import { def as nut } from './nut'
+import { def as spring } from './spring'
 import { def as text } from './text'
 import { def as mesh } from './mesh'
 
@@ -40,6 +43,9 @@ export const SHAPES: Partial<Record<ShapeKind, ShapeDef>> = {
   icosahedron,
   gear,
   arrow,
+  screw,
+  nut,
+  spring,
   text,
   mesh,
 }
@@ -64,5 +70,8 @@ export const SHAPE_LIST: ShapeDef[] = [
   icosahedron,
   gear,
   arrow,
+  screw,
+  nut,
+  spring,
   text,
 ]

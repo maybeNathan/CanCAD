@@ -23,6 +23,7 @@ export const def: ShapeDef = {
     const outer = Manifold.cylinder(h, rOuter, rOuter, sides)
     const inner = Manifold.cylinder(h + 2, rInner, rInner, sides).translate([0, 0, -1])
     const m = outer.subtract(inner)
+    inner.delete()
     return applyMirror(fitToSize(m, size), params)
   },
 }

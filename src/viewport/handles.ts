@@ -927,6 +927,9 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
   // (handles always take priority over mesh picking / marquee).
   const onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0 || state.nodeId === '' || state.started) return
+    // Yield to the Workplane tool (W): while it is active, face clicks set a
+    // custom workplane instead of dragging handles.
+    if ((window as any).__bf?.debugWorkplane?.()?.active) return
     const hit = hitTest(e)
     if (!hit) return
     e.stopImmediatePropagation()

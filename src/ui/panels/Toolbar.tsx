@@ -31,6 +31,8 @@ const ICONS = {
   hole: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5.5" strokeDasharray="2.5 2.5"/></svg>,
   mirror: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="8" y1="1.5" x2="8" y2="14.5" strokeDasharray="2 2"/><path d="M5.5 4.5L2.5 8l3 3.5"/><path d="M10.5 4.5l3 3.5-3 3.5"/></svg>,
   export: <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1l4 4h-3v4h-2V5H4l4-4z"/><path d="M2 11v3a1 1 0 001 1h10a1 1 0 001-1v-3h-2v2H4v-2H2z"/></svg>,
+  workplane: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M2 12L8 15l6-3V4L8 1 2 4v8z"/><path d="M2 4l6 3 6-3"/><path d="M8 7v8"/></svg>,
+  ruler: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="1.5" y="5.5" width="13" height="5" rx="0.8"/><line x1="4" y1="5.5" x2="4" y2="8"/><line x1="6.5" y1="5.5" x2="6.5" y2="8"/><line x1="9" y1="5.5" x2="9" y2="8"/><line x1="11.5" y1="5.5" x2="11.5" y2="8"/></svg>,
   caretDown: <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>,
 }
 
@@ -467,6 +469,30 @@ export default function Toolbar() {
             </button>
           </div>
         )}
+      </div>
+
+      <div className="bf-toolbar-sep" />
+
+      {/* Tools cluster: Workplane (W) + Ruler (R) */}
+      <div className="bf-toolbar-group">
+        {btn({
+          onClick: () => {
+            const cur = (window as any).__bf.debugWorkplane?.()?.active ?? false
+            ;(window as any).__bf.setWorkplaneTool?.(!cur)
+          },
+          title: 'Workplane tool (W)',
+          label: 'Workplane',
+          icon: ICONS.workplane,
+        })}
+        {btn({
+          onClick: () => {
+            const cur = (window as any).__bf.debugRuler?.()?.active ?? false
+            ;(window as any).__bf.setRulerTool?.(!cur)
+          },
+          title: 'Ruler tool (R)',
+          label: 'Ruler',
+          icon: ICONS.ruler,
+        })}
       </div>
 
       <div className="bf-toolbar-sep" />

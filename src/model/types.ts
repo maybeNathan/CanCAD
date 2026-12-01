@@ -33,6 +33,30 @@ export interface Transform {
   rotation: Vec3 // degrees
 }
 
+// ---------- Edge fillets (B-rep, see src/brep/api.ts) ----------
+
+/** Stable-ish reference to one edge of a node, in the node's LOCAL frame.
+ *  For ShapeNodes, `mid` is normalized by size (mid[i] / size[i]) so the reference survives resizing;
+ *  for GroupNodes it is raw local mm. `dir` is the unit edge direction (sign-insensitive). */
+export interface EdgeRef {
+  mid: Vec3
+  dir: Vec3
+}
+
+export type FilletEdges =
+  | { kind: 'all' }
+  | { kind: 'top' }
+  | { kind: 'bottom' }
+  | { kind: 'vertical' }
+  | { kind: 'refs'; refs: EdgeRef[] }
+
+export interface FilletFeature {
+  id: string
+  edges: FilletEdges
+  radius: number // mm
+  style: 'round' | 'chamfer'
+}
+
 export interface NodeBase {
   id: string
   name: string
@@ -42,6 +66,8 @@ export interface NodeBase {
   hole: boolean
   hidden: boolean
   locked: boolean
+  /** Edge fillets/chamfers applied (in order) to this node's geometry by the B-rep kernel. */
+  fillets?: FilletFeature[]
 }
 
 export type ParamValue = number | string | boolean

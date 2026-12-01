@@ -276,14 +276,19 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
     showLabel(labelX, new THREE.Vector3((O.x + xNearest) / 2, O.y, O.z), `X ${fmt(distX)}`)
     showLabel(labelY, new THREE.Vector3(O.x, (O.y + yNearest) / 2, O.z), `Y ${fmt(distY)}`)
 
-    // W/D/H at the object center.
+    // W/D/H labels — laid out so they never overlap:
+    //   W: near the center (z-center), along the width (X) edge
+    //   D: near the center (z-center), offset along the depth (Y) edge — screen-space separation from W
+    //   H: next to the vertical (Z) edge at (bb.min[0], bb.min[1], zCenter) — vertically separated from W/D
     const w = bb.max[0] - bb.min[0]
     const d = bb.max[1] - bb.min[1]
     const h = bb.max[2] - bb.min[2]
-    const center = new THREE.Vector3((bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2, zCenter)
-    showLabel(labelW, center.clone().add(new THREE.Vector3(0, 0, 2)), `W ${fmt(w)}`)
-    showLabel(labelD, center.clone().add(new THREE.Vector3(0, 0, -2)), `D ${fmt(d)}`)
-    showLabel(labelH, center.clone().add(new THREE.Vector3(2, 0, 0)), `H ${fmt(h)}`)
+    const centerW = new THREE.Vector3((bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2, zCenter)
+    const centerD = new THREE.Vector3((bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2 + d * 0.5 + 2, zCenter)
+    const centerH = new THREE.Vector3(bb.min[0], bb.min[1], zCenter)
+    showLabel(labelW, centerW, `W ${fmt(w)}`)
+    showLabel(labelD, centerD, `D ${fmt(d)}`)
+    showLabel(labelH, centerH, `H ${fmt(h)}`)
 
     scene.requestRender()
   }

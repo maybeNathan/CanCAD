@@ -666,3 +666,18 @@
    collapsed overflow:hidden rows like the Solid/Hole toggle to 0 px. Scroll instead. */
 .bf-panel > * { flex-shrink: 0; }
 .bf-panel { overflow-y: auto; }
+
+/* ── Fillet progress spinner ─────────────────────────────────────── */
+.bf-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #c8cdd3;
+  border-top-color: #1e88ff;
+  border-radius: 50%;
+  animation: bf-spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes bf-spin {
+  to { transform: rotate(360deg); }
+}

@@ -24,8 +24,9 @@ const HOVER_COLOR = new THREE.Color(THEME.selection) // #1e88ff
 const SELECTED_COLOR = new THREE.Color('#ff8a00')
 
 export interface EdgePick {
-  /** Start picking edges on `nodeId`. No-op (returns false) if no API or unsupported. */
-  start(nodeId: string): Promise<boolean>
+  /** Start picking edges on `nodeId`. `preselect` (indices) are selected immediately.
+   *  No-op (returns false) if no API or unsupported. */
+  start(nodeId: string, preselect?: number[]): Promise<boolean>
   stop(): void
   /** Apply: stop and deliver the picked EdgeRefs to the Inspector. */
   apply(): void
@@ -34,8 +35,8 @@ export interface EdgePick {
   getPickedRefs(): EdgeRef[]
   /** Indices of selected edges (debug / e2e). */
   debugSelected(): number[]
-  /** Debug / e2e: pickable edge count + canvas-relative screen midpoint of each. */
-  debugEdges(): Array<{ index: number; x: number; y: number }>
+  /** Debug / e2e: pickable edge count + canvas-relative screen midpoint of each, plus world mid. */
+  debugEdges(): Array<{ index: number; x: number; y: number; worldMid: [number, number, number] }>
   dispose(): void
 }
 
@@ -69,6 +70,24 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
   root.renderOrder = 990
   root.visible = false
   threeScene.add(root)
+
+  // HTML tooltip (edge length in mm) + hint chip ("Esc to cancel · click edges to select").
+  const container = canvas.parentElement as HTMLElement
+  const tooltip = document.createElement('div')
+  tooltip.style.cssText =
+    'position:absolute;pointer-events:none;background:rgba(30,136,255,0.95);color:#fff;' +
+    'font:600 11px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:2px 6px;' +
+    'border-radius:3px;white-space:nowrap;transform:translate(-50%,-160%);z-index:25;display:none;user-select:none'
+  container.appendChild(tooltip)
+
+  const hintChip = document.createElement('div')
+  hintChip.dataset.bf = 'edge-pick-hint'
+  hintChip.textContent = 'Esc to cancel · click edges to select'
+  hintChip.style.cssText =
+    'position:absolute;top:12px;left:50%;transform:translateX(-50%);pointer-events:none;' +
+    'background:rgba(255,255,255,0.92);color:#4a5568;font:600 11px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;' +
+    'padding:4px 10px;border-radius:6px;box-shadow:0 1px 3px rgba(0,0,0,0.15);z-index:25;display:none;user-select:none'
+  container.appendChild(hintChip)
 
   const makeLineMat = (): LineMaterial =>
     new LineMaterial({
@@ -125,7 +144,7 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     }
   }
 
-  const buildLines = async (nodeId: string, edges: PickEdge[]): Promise<void> => {
+  const buildLines = async (nodeId: string, edges: PickEdge[], preselect: number[] = []): Promise<void> => {
     const doc = useStore.getState().doc
     const worldMat = nodeWorldMatrix(doc, nodeId)
     state = {
@@ -136,7 +155,7 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
         b: new THREE.Vector3(e.b[0], e.b[1], e.b[2]).applyMatrix4(worldMat),
         mid: new THREE.Vector3(e.mid[0], e.mid[1], e.mid[2]).applyMatrix4(worldMat),
       })),
-      selected: new Set(),
+      selected: new Set(preselect.filter((i) => i >= 0 && i < edges.length)),
       hover: -1,
       lines: [],
     }
@@ -153,11 +172,12 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
       state.lines.push(line)
     }
     root.visible = true
+    hintChip.style.display = 'block'
     updateResolution()
     scene.requestRender()
   }
 
-  const start = async (nodeId: string): Promise<boolean> => {
+  const start = async (nodeId: string, preselect: number[] = []): Promise<boolean> => {
     if (disposed || state) return false
     const api = getBrepApi()
     const doc = useStore.getState().doc
@@ -177,7 +197,13 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     if (!useStore.getState().selection.includes(nodeId)) {
       useStore.getState().select([nodeId])
     }
-    await buildLines(nodeId, edges)
+    await buildLines(nodeId, edges, preselect)
+    if (preselect.length > 0) {
+      applyColors()
+      scene.requestRender()
+      // Live update so the Inspector's draft panel shows the pre-selection.
+      ;(window as any).__bf?.onEdgePickChange?.(getPickedRefs())
+    }
     return true
   }
 
@@ -196,6 +222,8 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     clearLines()
     state = null
     root.visible = false
+    hintChip.style.display = 'none'
+    tooltip.style.display = 'none'
     canvas.style.cursor = ''
     scene.requestRender()
     if (commit === 'apply') {
@@ -256,6 +284,18 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
       canvas.style.cursor = idx >= 0 ? 'pointer' : ''
       scene.requestRender()
     }
+    // Tooltip: hovered edge length in mm, positioned near the cursor.
+    if (idx >= 0) {
+      const seg = state.worldSegs[idx]
+      const len = seg.a.distanceTo(seg.b)
+      const rect = canvas.getBoundingClientRect()
+      tooltip.textContent = `${Math.round(len * 100) / 100} mm`
+      tooltip.style.display = 'block'
+      tooltip.style.left = `${e.clientX - rect.left}px`
+      tooltip.style.top = `${e.clientY - rect.top - 8}px`
+    } else {
+      tooltip.style.display = 'none'
+    }
   }
 
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -277,13 +317,15 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     nodeId: string
     edgeCount: number
     selected: number[]
-    edges: Array<{ index: number; x: number; y: number }>
+    edges: Array<{ index: number; x: number; y: number; worldMid: [number, number, number] }>
   } | null => {
     if (!state) return null
     if (select) {
       state.selected = new Set(select)
       applyColors()
       scene.requestRender()
+      // Live update so the Inspector's draft panel shows the programmatic selection.
+      ;(window as any).__bf?.onEdgePickChange?.(getPickedRefs())
     }
     return {
       active: true,
@@ -292,7 +334,12 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
       selected: [...state.selected],
       edges: state.worldSegs.map((seg, i) => {
         const [x, y] = projectToScreen(seg.mid)
-        return { index: i, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 }
+        return {
+          index: i,
+          x: Math.round(x * 100) / 100,
+          y: Math.round(y * 100) / 100,
+          worldMid: [seg.mid.x, seg.mid.y, seg.mid.z] as [number, number, number],
+        }
       }),
     }
   }
@@ -305,6 +352,8 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
     canvas.removeEventListener('pointermove', onPointerMove)
     window.removeEventListener('keydown', onKeyDown, true)
     root.removeFromParent()
+    tooltip.remove()
+    hintChip.remove()
     if ((window as any).__bf?.debugEdgePick) delete (window as any).__bf.debugEdgePick
   }
 
@@ -320,7 +369,12 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
       if (!state) return []
       return state.worldSegs.map((seg, i) => {
         const [x, y] = projectToScreen(seg.mid)
-        return { index: i, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 }
+        return {
+          index: i,
+          x: Math.round(x * 100) / 100,
+          y: Math.round(y * 100) / 100,
+          worldMid: [seg.mid.x, seg.mid.y, seg.mid.z] as [number, number, number],
+        }
       })
     },
     dispose,

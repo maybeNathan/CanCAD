@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { useStore } from '../model/store'
+import { useBrepStore } from '../geometry/brepStore'
 import { createViewportScene, type ViewName } from './scene'
 import { createSync } from './sync'
 import { createSelection } from './selection'
@@ -212,6 +213,8 @@ export default function Viewport() {
 
   // Track settings changes for the bottom-left overlay.
   const gridStep = settings.gridStep
+  // Async B-rep (fillet) builds in flight — show a spinner chip in the viewport.
+  const brepPending = useBrepStore((s) => s.pending)
 
   const handleToggleProjection = () => {
     if (!sceneApi) return
@@ -254,6 +257,33 @@ export default function Viewport() {
       >
         Units: mm · Snap: {gridStep} mm
       </div>
+
+      {/* Bottom-left (above units): fillet-computation progress chip */}
+      {brepPending > 0 && (
+        <div
+          data-bf="brep-progress"
+          style={{
+            position: 'absolute',
+            left: 12,
+            bottom: 48,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '4px 10px',
+            background: 'rgba(255,255,255,0.92)',
+            borderRadius: 6,
+            fontSize: 11,
+            fontWeight: 600,
+            color: '#4a5568',
+            pointerEvents: 'none',
+            userSelect: 'none',
+            boxShadow: '0 1px 3px rgba(0,0,0,0.15)',
+          }}
+        >
+          <span className="bf-spinner" aria-hidden="true" />
+          <span>Computing fillets…</span>
+        </div>
+      )}
 
       {/* Top-right: Home / Fit all / Projection — compact stack directly
           beneath the navigation cube (which the ViewCube module inserts at

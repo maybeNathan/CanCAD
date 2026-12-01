@@ -22,6 +22,9 @@ export type ShapeKind =
   | 'icosahedron'
   | 'gear'
   | 'arrow'
+  | 'screw'
+  | 'nut'
+  | 'spring'
   | 'text'
   | 'mesh' // imported mesh; params.assetId references Doc.assets
 

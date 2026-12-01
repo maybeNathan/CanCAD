@@ -354,6 +354,37 @@ const ICONS: Record<ShapeKind, (color: string) => React.ReactNode> = {
     const d = shade(c, -30), s = shade(c, 10)
     return arrowIcon(c, d, s)
   },
+  screw: (c) => {
+    const d = shade(c, -30)
+    return (
+      <svg viewBox="0 0 56 56" width={56} height={56}>
+        <polygon points="16,8 40,8 44,15 12,15" fill={c} stroke={d} strokeWidth={1.5} />
+        <rect x={22} y={15} width={12} height={34} fill={c} stroke={d} strokeWidth={1.5} />
+        {[19, 25, 31, 37, 43].map((y) => (
+          <line key={y} x1={22} y1={y} x2={34} y2={y + 3} stroke={d} strokeWidth={1.5} />
+        ))}
+      </svg>
+    )
+  },
+  nut: (c) => {
+    const d = shade(c, -30)
+    return (
+      <svg viewBox="0 0 56 56" width={56} height={56}>
+        <polygon points="28,8 45,18 45,38 28,48 11,38 11,18" fill={c} stroke={d} strokeWidth={1.5} />
+        <circle cx={28} cy={28} r={8} fill="#ffffff" stroke={d} strokeWidth={1.5} />
+      </svg>
+    )
+  },
+  spring: (c) => {
+    const d = shade(c, -30)
+    return (
+      <svg viewBox="0 0 56 56" width={56} height={56}>
+        <path d="M14 46 C 42 44, 42 40, 14 38 C 42 36, 42 32, 14 30 C 42 28, 42 24, 14 22 C 42 20, 42 16, 14 14 C 42 12, 42 10, 28 9"
+          fill="none" stroke={c} strokeWidth={4} strokeLinecap="round" />
+        <path d="M14 46 C 42 44, 42 40, 14 38" fill="none" stroke={d} strokeWidth={1} />
+      </svg>
+    )
+  },
   text: (c) => {
     const d = shade(c, -30), s = shade(c, 10)
     return textIcon(c, d, s)

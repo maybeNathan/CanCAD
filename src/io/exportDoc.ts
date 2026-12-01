@@ -7,7 +7,6 @@ import { writeZip, crc32 } from './zip'
 import { meshFromManifold, exportSTLBinary, exportSTLAscii } from './stl'
 import { exportOBJ, exportOBJWithMTL } from './obj'
 import { export3MF, export3MFColored } from './threemf'
-import { writeZip } from './zip'
 import type { Doc, DocNode, GroupNode, ShapeNode } from '../model/types'
 
 export type ExportFormat = 'stl' | 'stl-ascii' | 'obj' | '3mf' | '3mf-color' | 'obj-mtl-zip'

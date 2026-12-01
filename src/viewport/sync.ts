@@ -27,8 +27,15 @@ function nodeHash(node: DocNode, doc: Doc): string {
     color: node.color,
     hole: node.hole,
     hidden: node.hidden,
+    fillets: node.fillets,
     children: childHashes,
   })
+}
+
+// Does any node in this subtree carry B-rep fillets? (its mesh then also depends on brepStore.version)
+function subtreeHasFillets(node: DocNode, doc: Doc): boolean {
+  if (node.fillets?.length) return true
+  return node.type === 'group' && node.children.some((c) => !!doc.nodes[c] && subtreeHasFillets(doc.nodes[c], doc))
 }
 
 interface Entry {
@@ -213,7 +220,7 @@ export function createSync(scene: ViewportScene): ViewportSync {
 
       // Subtrees with fillets also depend on the async B-rep result (version bumps when it lands).
       const baseHash = nodeHash(node, doc)
-      const hash = baseHash.includes('"fillets":[{') ? `${baseHash}|brep:${useBrepStore.getState().version}` : baseHash
+      const hash = subtreeHasFillets(node, doc) ? `${baseHash}|brep:${useBrepStore.getState().version}` : baseHash
       const existing = entries.get(id)
       const isSelected = selected.has(id)
       const hasOutline = existing?.selEdges != null

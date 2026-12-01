@@ -103,12 +103,12 @@ export default async (page) => {
   console.log(`group chamfer OK: ${plainVerts} → ${filletVerts} verts`)
 
   // ── Screenshot with the chamfered rim visible ──
-  await page.evaluate(() => {
+  await page.evaluate((gid) => {
     const s = window.__bf.getState()
     s.clearSelection()
-    s.select([groupId])
-    window.__bf.viewportScene.setView('front')
-  })
+    s.select([gid])
+    window.__bf.viewportScene.setView('home')
+  }, groupId)
   await wait(300)
   await page.screenshot({ path: 'shots/acceptance-12-group-fillet.png' })
   console.log('screenshot saved')

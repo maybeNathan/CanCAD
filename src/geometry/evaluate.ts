@@ -83,6 +83,7 @@ function nodeHash(node: DocNode, doc: Doc): string {
     color: node.color,
     hole: node.hole,
     hidden: node.hidden,
+    fillets: node.fillets, // group-level fillets change the group's geometry
     children: childHashes,
   }
   return JSON.stringify(base)
@@ -102,7 +103,7 @@ export function evaluateLocal(doc: Doc, id: string): any {
   // Filleted nodes depend on the async B-rep result: fold the global version
   // counter into the hash so the cache refreshes exactly when a fillet mesh
   // resolves. Unfilleted nodes keep the plain content hash (zero change).
-  const hash = node.fillets && node.fillets.length > 0
+  const hash = subtreeHasFillets(node, doc)
     ? `${nodeHashStr}|brep:${useBrepStore.getState().version}`
     : nodeHashStr
   const entry = cache.get(id)
@@ -120,6 +121,12 @@ export function evaluateLocal(doc: Doc, id: string): any {
   const manifold = buildLocal(node, doc, wasm)
   cache.set(id, { hash, manifold })
   return manifold
+}
+
+// A node whose subtree carries fillets depends on async B-rep results (brepStore.version).
+function subtreeHasFillets(node: DocNode, doc: Doc): boolean {
+  if (node.fillets?.length) return true
+  return node.type === 'group' && node.children.some((c) => !!doc.nodes[c] && subtreeHasFillets(doc.nodes[c], doc))
 }
 
 function buildLocal(node: DocNode, doc: Doc, wasm: any): any {

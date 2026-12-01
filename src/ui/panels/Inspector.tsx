@@ -410,9 +410,9 @@ function FilletsSection({ node }: { node: ShapeNode | GroupNode }) {
     const next = draft.editingId
       ? existing.map((f) => (f.id === draft.editingId ? feature : f))
       : [...existing, feature]
+    // Close the picker together with the panel (leaving the edge overlay open with no panel was confusing).
+    ;(window as any).__bf?.stopEdgePick?.()
     updateNode(node.id, { fillets: next })
-    // Keep the picker open after applying: the user closes it with Cancel
-    // (or Esc) when they are done picking more edges.
     setDraft(null)
   }, [draft, node, updateNode])
 

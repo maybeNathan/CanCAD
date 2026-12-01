@@ -2,7 +2,7 @@
 // promise-based build/edges calls. The worker (and the OpenCascade wasm it
 // loads) is only touched on first use, so the main bundle stays untouched.
 
-import type { BrepMesh, EdgeInfo, OkReply, Recipe, WorkerReply } from './protocol'
+import type { BrepMesh, EdgeInfo, ErrorReply, InitReply, OkReply, Recipe, WorkerReply } from './protocol'
 
 export type BrepStatus = 'idle' | 'loading' | 'ready'
 
@@ -28,22 +28,33 @@ export function brepStatus(): BrepStatus {
 
 function onMessage(ev: MessageEvent): void {
   const reply = ev.data as WorkerReply
-  if (reply.id === 'init') {
+  // Type guards for the union (id === 'init' alone doesn't narrow).
+  const isInit = (r: WorkerReply): r is InitReply => r.id === 'init'
+  const isErr = (r: WorkerReply): r is ErrorReply => r.ok === false
+  if (isInit(reply)) {
     if (reply.ok) {
       status = 'ready'
       settleInit(true)
     } else {
       status = 'idle'
-      settleInit(false, new Error(reply.error ?? 'worker init failed'))
-      rejectAll(new Error(reply.error ?? 'worker init failed'))
+      const err = new Error(reply.error ?? 'worker init failed')
+      settleInit(false, err)
+      rejectAll(err)
+    }
+    return
+  }
+  if (isErr(reply)) {
+    const pending = pendingMap.get(reply.id)
+    if (pending) {
+      pendingMap.delete(reply.id)
+      pending.reject(new Error(reply.error))
     }
     return
   }
   const pending = pendingMap.get(reply.id)
   if (!pending) return
   pendingMap.delete(reply.id)
-  if (reply.ok) pending.resolve(reply as OkReply)
-  else pending.reject(new Error(reply.error))
+  pending.resolve(reply)
 }
 
 function rejectAll(err: Error): void {

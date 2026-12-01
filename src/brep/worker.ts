@@ -10,6 +10,9 @@
 // The package exports a default `init()` (see replicad_single.d.ts).
 // eslint-disable-next-line
 import initOC from 'replicad-opencascadejs'
+// Import the wasm URL so Vite emits replicad_single.wasm into dist/assets and
+// rewrites this to the hashed asset URL at build time.
+import wasmUrl from 'replicad-opencascadejs/wasm?url'
 import * as R from 'replicad'
 import manifoldModule from 'manifold-3d'
 
@@ -330,9 +333,8 @@ self.onmessage = (ev: MessageEvent) => {
 // ---------- Init ----------
 
 async function initialize() {
-  const oc: any = await initOC({
-    locateFile: (p: string) => new URL(`replicad-opencascadejs/dist/${p}`, import.meta.url).href,
-  })
+  // Point the loader at the Vite-emitted wasm asset (hashed URL in build).
+  const oc: any = await initOC({ locateFile: () => wasmUrl })
   R.setOC(oc)
   // meshShape() tessellates via manifold-3d; load it and hand it to replicad.
   const manifoldWasm: any = await manifoldModule()

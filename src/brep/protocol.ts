@@ -87,6 +87,7 @@ export interface ErrorReply {
   id: string
   ok: false
   error: string
+  ms: number
 }
 
 export interface InitReply {

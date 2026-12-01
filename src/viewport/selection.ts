@@ -77,12 +77,14 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
     div.style.border = '1px solid #1e88ff'
     div.style.background = 'rgba(30,136,255,0.08)'
     div.style.pointerEvents = 'none'
+    div.className = 'bf-marquee'
     div.style.zIndex = '10'
     const rect = container.getBoundingClientRect()
     div.style.left = `${e.clientX - rect.left}px`
     div.style.top = `${e.clientY - rect.top}px`
     div.style.width = '0px'
     div.style.height = '0px'
+    removeMarquees()
     container.appendChild(div)
     dragState = {
       mode: 'marquee',
@@ -114,6 +116,11 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
       ds.marqueeDiv.style.width = `${x1 - x0}px`
       ds.marqueeDiv.style.height = `${y1 - y0}px`
     }
+  }
+
+  // Remove every marquee rectangle (also strays from an interrupted drag).
+  const removeMarquees = (): void => {
+    container.querySelectorAll('.bf-marquee').forEach((el) => el.remove())
   }
 
   const finishMarquee = (e: PointerEvent, toggle: boolean): void => {
@@ -300,6 +307,13 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
     if (ds.mode === 'move') updateMove(e)
   }
 
+  const onBlur = (): void => {
+    if (dragState?.mode === 'move') useStore.getState().endInteraction()
+    dragState = null
+    removeMarquees()
+    controls.enabled = true
+  }
+
   const onPointerUp = (e: PointerEvent): void => {
     const ds = dragState
     if (!ds) return
@@ -312,7 +326,7 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
         useStore.getState().clearSelection()
       }
     } else if (ds.mode === 'marquee') {
-      finishMarquee(e, ds.toggle)
+      try { finishMarquee(e, ds.toggle) } finally { removeMarquees() }
     } else if (ds.mode === 'move') {
       useStore.getState().endInteraction()
     }
@@ -322,8 +336,10 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
   canvas.addEventListener('pointerdown', onPointerDown)
   canvas.addEventListener('pointermove', onPointerMove)
   canvas.addEventListener('pointermove', onPointerMoveDrag)
-  canvas.addEventListener('pointerup', onPointerUp)
-  canvas.addEventListener('pointercancel', onPointerUp)
+  // Listen on window: releasing over a panel/overlay (or outside the window) must still end the drag.
+  window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerUp)
+  window.addEventListener('blur', onBlur)
 
   const dispose = (): void => {
     if (disposed) return
@@ -331,8 +347,10 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
     canvas.removeEventListener('pointerdown', onPointerDown)
     canvas.removeEventListener('pointermove', onPointerMove)
     canvas.removeEventListener('pointermove', onPointerMoveDrag)
-    canvas.removeEventListener('pointerup', onPointerUp)
-    canvas.removeEventListener('pointercancel', onPointerUp)
+    window.removeEventListener('pointerup', onPointerUp)
+    window.removeEventListener('pointercancel', onPointerUp)
+    window.removeEventListener('blur', onBlur)
+    removeMarquees()
   }
 
   return { dispose }

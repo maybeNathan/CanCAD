@@ -1,0 +1,111 @@
+// BoolForge B-rep spike client — lazily spawns src/brep/worker.ts and exposes
+// promise-based build/edges calls. The worker (and the OpenCascade wasm it
+// loads) is only touched on first use, so the main bundle stays untouched.
+
+import type { BrepMesh, EdgeInfo, OkReply, Recipe, WorkerReply } from './protocol'
+
+export type BrepStatus = 'idle' | 'loading' | 'ready'
+
+export interface BrepMeshAsset {
+  positions: Float32Array
+  indices: Uint32Array
+}
+
+export interface EdgesResult {
+  edges: EdgeInfo[]
+  ms: number
+}
+
+let worker: Worker | null = null
+let status: BrepStatus = 'idle'
+let initMs = 0
+const pendingMap = new Map<string, { resolve: (r: OkReply) => void; reject: (e: Error) => void }>()
+let nextId = 1
+
+export function brepStatus(): BrepStatus {
+  return status
+}
+
+function onMessage(ev: MessageEvent): void {
+  const reply = ev.data as WorkerReply
+  if (reply.id === 'init') {
+    if (reply.ok) {
+      status = 'ready'
+      settleInit(true)
+    } else {
+      status = 'idle'
+      settleInit(false, new Error(reply.error ?? 'worker init failed'))
+      rejectAll(new Error(reply.error ?? 'worker init failed'))
+    }
+    return
+  }
+  const pending = pendingMap.get(reply.id)
+  if (!pending) return
+  pendingMap.delete(reply.id)
+  if (reply.ok) pending.resolve(reply as OkReply)
+  else pending.reject(new Error(reply.error))
+}
+
+function rejectAll(err: Error): void {
+  for (const p of pendingMap.values()) p.reject(err)
+  pendingMap.clear()
+}
+
+let initResolve: ((ok: boolean) => void) | null = null
+
+function settleInit(ok: boolean, err?: Error): void {
+  const r = initResolve
+  initResolve = null
+  if (!r) return
+  if (ok) r(true)
+  else r(false) // rejection is handled by the promise wrapper below
+}
+
+function ensureWorker(): Worker {
+  if (worker) return worker
+  worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+  worker.onmessage = onMessage
+  worker.onerror = (ev) => {
+    status = 'idle'
+    settleInit(false, new Error(ev.message || 'worker crashed'))
+    rejectAll(new Error(ev.message || 'worker crashed'))
+  }
+  const t0 = performance.now()
+  workerReady = new Promise<void>((resolve, reject) => {
+    initResolve = (ok: boolean) => {
+      if (ok) {
+        initMs = performance.now() - t0
+        resolve()
+      } else {
+        reject(new Error('brep worker init failed'))
+      }
+    }
+  })
+  status = 'loading'
+  return worker
+}
+
+let workerReady: Promise<void> | null = null
+
+function request(recipe: Recipe, op: 'build' | 'edges'): Promise<OkReply> {
+  if (!workerReady) ensureWorker()
+  return workerReady!.then(() => {
+    const id = `req-${nextId++}`
+    return new Promise<OkReply>((resolve, reject) => {
+      pendingMap.set(id, { resolve, reject })
+      worker!.postMessage({ op, id, recipe })
+    })
+  })
+}
+
+export async function brepBuild(recipe: Recipe): Promise<{ mesh: BrepMeshAsset; ms: number }> {
+  const reply = await request(recipe, 'build')
+  if (!reply.mesh) throw new Error('build reply missing mesh')
+  return { mesh: reply.mesh, ms: reply.ms }
+}
+
+export async function brepEdges(recipe: Recipe): Promise<EdgesResult> {
+  const reply = await request(recipe, 'edges')
+  if (!reply.edges) throw new Error('edges reply missing edges')
+  return { edges: reply.edges, ms: reply.ms }
+}

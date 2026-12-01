@@ -209,6 +209,49 @@
   height: 14px;
 }
 
+/* Responsive toolbar tiers (driven by JS container width):
+   .bf-icon-only  → hide text labels (icons + title tooltips), < 1500 px
+   .bf-more-mode  → Copy/Paste/Mirror live in the "More ▾" dropdown, < 1350 px */
+.bf-toolbar .bf-btn svg {
+  flex-shrink: 0;
+}
+
+.bf-toolbar.bf-icon-only .bf-btn span {
+  display: none;
+}
+
+.bf-toolbar.bf-icon-only .bf-btn {
+  padding: 0 6px;
+}
+
+.bf-toolbar.bf-icon-only .bf-design-name {
+  min-width: 64px;
+}
+
+.bf-toolbar.bf-more-mode .bf-grid-step {
+  width: 48px;
+}
+
+.bf-snap-label {
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bf-dropdown {
+  position: absolute;
+  top: 100%;
+  background: #fff;
+  border: 1px solid #dde3ea;
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  z-index: 1000;
+  padding: 4px 0;
+}
+
 .bf-design-name {
   border: none;
   background: transparent;

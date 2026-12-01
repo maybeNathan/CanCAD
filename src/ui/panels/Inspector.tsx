@@ -4,6 +4,7 @@ import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { useStore } from '../../model/store'
 import { SHAPES } from '../../geometry/shapes'
 import { worldBBox } from '../../geometry/evaluate'
+import { rotateAboutCenter } from '../../viewport/pivot'
 import type { ShapeNode, GroupNode, ShapeKind, ParamValue } from '../../model/types'
 import './panels.css'
 
@@ -118,7 +119,10 @@ function ShapeInspector({
   const handleRotChange = useCallback((axis: 0 | 1 | 2, value: number) => {
     const newRot = [...node.transform.rotation] as [number, number, number]
     newRot[axis] = value
-    updateNode(node.id, { transform: { position: node.transform.position, rotation: newRot } })
+    // Rotate about the bbox center: keep the world-space center fixed while the
+    // rotation changes (matches the arc handles; no-op for Z).
+    const t = rotateAboutCenter(node.transform, node.size, newRot)
+    updateNode(node.id, { transform: t })
   }, [node, updateNode])
 
   const handleNameChange = useCallback((name: string) => {

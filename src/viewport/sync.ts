@@ -3,6 +3,9 @@
 // evaluateWorld(doc, id) → toBufferGeometry, cached by a content hash of the
 // node subtree so only changed nodes rebuild.
 import * as THREE from 'three'
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2'
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry'
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial'
 import { useStore } from '../model/store'
 import { evaluateWorld, worldBBox } from '../geometry/evaluate'
 import { toBufferGeometry } from '../geometry/kernel'
@@ -31,8 +34,16 @@ interface Entry {
   mesh: THREE.Mesh
   hash: string
   holeEdges: THREE.LineSegments | null // hole outline (non-interactive)
-  selEdges: THREE.LineSegments | null // selection outline (non-interactive)
+  selEdges: LineSegments2 | null // selection outline (2 px, non-interactive)
 }
+
+// Shared 2 px selection-outline material (LineMaterial resolves resolution per render).
+const selectionLineMat = new LineMaterial({
+  color: new THREE.Color(THEME.selection),
+  linewidth: 2, // pixels (worldUnits false)
+  transparent: true,
+  opacity: 0.95,
+})
 
 export interface ViewportSync {
   dispose(): void
@@ -65,18 +76,12 @@ export function createSync(scene: ViewportScene): ViewportSync {
         depthWrite: false,
       })
     }
-    const mat = new THREE.MeshStandardMaterial({
+    return new THREE.MeshStandardMaterial({
       color: new THREE.Color(node.color),
       roughness: 0.55,
       metalness: 0.05,
       flatShading: true,
     })
-    if (!node.locked) {
-      // Slightly emissive tint on selectable (unlocked) solids.
-      mat.emissive = new THREE.Color(THEME.selection)
-      mat.emissiveIntensity = 0.15
-    }
-    return mat
   }
 
   const makeLines = (
@@ -97,6 +102,25 @@ export function createSync(scene: ViewportScene): ViewportSync {
     const lines = new THREE.LineSegments(eg, material)
     lines.raycast = () => {} // overlays never intercept picking
     lines.computeLineDistances()
+    return lines
+  }
+
+  // Tinkercad-like selection outline: crisp #1e88ff edges at ~2 px (LineSegments2),
+  // no emissive tint — the mesh keeps its true color.
+  const makeSelectionLines = (geometry: THREE.BufferGeometry): LineSegments2 => {
+    const eg = new THREE.EdgesGeometry(geometry, 20)
+    const positions: number[] = []
+    const posAttr = eg.getAttribute('position')
+    for (let i = 0; i < posAttr.count; i++) {
+      positions.push(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i))
+    }
+    eg.dispose()
+    const lines = new LineSegments2(
+      new LineSegmentsGeometry().setPositions(positions),
+      selectionLineMat,
+    )
+    lines.raycast = () => {} // overlay never intercepts picking
+    lines.renderOrder = 10
     return lines
   }
 
@@ -198,6 +222,12 @@ export function createSync(scene: ViewportScene): ViewportSync {
         console.error(`evaluate failed for ${id}`, err)
         continue
       }
+      if (existing && existing.selEdges && selected.has(id)) {
+        // Geometry rebuilt while selected: refresh the outline to match.
+        objectsRoot.remove(existing.selEdges)
+        disposeObject(existing.selEdges)
+        existing.selEdges = null
+      }
 
       if (existing) {
         // Replace geometry + material; dispose the old ones.
@@ -224,7 +254,7 @@ export function createSync(scene: ViewportScene): ViewportSync {
         objectsRoot.add(holeEdges)
       }
 
-      const selEdges = selected.has(id) ? makeLines(geometry, THEME.selection) : null
+      const selEdges = selected.has(id) ? makeSelectionLines(geometry) : null
       if (selEdges) {
         selEdges.userData.nodeId = id
         objectsRoot.add(selEdges)
@@ -236,6 +266,14 @@ export function createSync(scene: ViewportScene): ViewportSync {
     updateSelectionBox()
     scene.requestRender()
   }
+
+  // LineMaterial needs the drawing-buffer resolution to compute pixel-width
+  // lines; without it the shader degenerates into a fullscreen quad.
+  const updateLineResolution = (): void => {
+    selectionLineMat.resolution.set(scene.renderer.domElement.width, scene.renderer.domElement.height)
+  }
+  scene.onRenderNeeded(updateLineResolution)
+  updateLineResolution()
 
   const unsub = useStore.subscribe(sync)
   sync()

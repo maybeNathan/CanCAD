@@ -1,5 +1,7 @@
-// BoolForge — Toolbar component (top bar).
-import { useCallback, useEffect, useState } from 'react'
+// BoolForge — Toolbar component (top bar). Responsive: groups cluster, text
+// labels collapse to icons below 1500 px, and rarely-used actions move into a
+// "More ▾" dropdown below 1350 px so nothing clips down to 1100 px.
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from '../../model/store'
 import { SHAPES } from '../../geometry/shapes'
 import { pickFile, downloadBlob } from '../../io/browser'
@@ -60,7 +62,24 @@ export default function Toolbar() {
   const addToast = useToastStore((s) => s.addToast)
   const [exportOpen, setExportOpen] = useState(false)
   const [openOpen, setOpenOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [examples, setExamples] = useState<ExampleEntry[] | null>(null)
+
+  // Container-query responsive tiers:
+  //   ≤1500 px  → icon-only buttons (labels in title tooltips)
+  //   ≤1350 px  → Copy/Paste/Mirror X/Y/Z collapse into the "More ▾" dropdown
+  const barRef = useRef<HTMLDivElement | null>(null)
+  const [barW, setBarW] = useState(1600)
+  useEffect(() => {
+    const el = barRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setBarW(el.clientWidth))
+    ro.observe(el)
+    setBarW(el.clientWidth)
+    return () => ro.disconnect()
+  }, [])
+  const iconOnly = barW < 1500
+  const moreMode = barW < 1350
 
   // Load the examples index (generated separately). Hide the submenu if it
   // does not exist.
@@ -78,6 +97,21 @@ export default function Toolbar() {
   }, [])
 
   const selLen = selection.length
+
+  // Close dropdowns when clicking anywhere else.
+  useEffect(() => {
+    if (!exportOpen && !openOpen && !moreOpen) return
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (!(t instanceof HTMLElement) || !t.closest('.bf-dropdown-wrap')) {
+        setExportOpen(false)
+        setOpenOpen(false)
+        setMoreOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [exportOpen, openOpen, moreOpen])
 
   // ── File actions ──────────────────────────────────────────────────
 
@@ -106,7 +140,7 @@ export default function Toolbar() {
       const parsed = parseDoc(await r.text())
       loadDoc(parsed)
     } catch (e) {
-      addToast(e instanceof Error ? e.message : 'Failed to load example', 'error')
+      addToast(e instanceof Error ? e.message : 'Failed to open example', 'error')
     }
   }, [loadDoc, addToast])
 
@@ -188,9 +222,68 @@ export default function Toolbar() {
   const canDelete = selLen > 0
   const canDup = selLen > 0
 
+  // ── Button rendering ──────────────────────────────────────────────
+  // At <1500 px every button is icon-only (the label stays in `title`);
+  // the `label` text node is hidden by CSS (`.bf-toolbar .bf-btn span`).
+
+  const btn = (props: {
+    onClick?: () => void
+    disabled?: boolean
+    title: string
+    label?: string
+    danger?: boolean
+    icon: ReactNode
+    ariaLabel?: string
+  }): ReactNode => (
+    <button
+      className={`bf-btn${props.danger ? ' bf-btn-danger' : ''}`}
+      disabled={props.disabled}
+      onClick={props.onClick}
+      title={props.title}
+      aria-label={props.ariaLabel ?? props.title}
+    >
+      {props.icon}
+      {props.label !== undefined && <span>{props.label}</span>}
+    </button>
+  )
+
+  const btnInMenu = (props: {
+    onClick?: () => void
+    disabled?: boolean
+    title: string
+    label?: string
+    danger?: boolean
+    icon: ReactNode
+  }): ReactNode => (
+    <button
+      className={`bf-btn${props.danger ? ' bf-btn-danger' : ''}`}
+      style={{ width: '100%', justifyContent: 'flex-start', padding: '6px 12px', borderRadius: 0, border: 'none', background: 'transparent' }}
+      disabled={props.disabled}
+      onClick={props.onClick}
+      title={props.title}
+      aria-label={props.title}
+    >
+      {props.icon}
+      {props.label !== undefined && <span>{props.label}</span>}
+    </button>
+  )
+
+  const moreItems: ReactNode[] = []
+  if (moreMode) {
+    moreItems.push(
+      btnInMenu({ onClick: handleCopy, disabled: selLen === 0, title: 'Copy (Ctrl+C)', label: 'Copy', icon: ICONS.copy }),
+      btnInMenu({ onClick: handlePaste, disabled: !useStore.getState().clipboard, title: 'Paste (Ctrl+V)', label: 'Paste', icon: ICONS.paste }),
+    )
+  }
+  moreItems.push(
+    btnInMenu({ onClick: handleMirrorX, disabled: !canHole, title: 'Mirror across X', label: 'Mirror X', icon: ICONS.mirror }),
+    btnInMenu({ onClick: handleMirrorY, disabled: !canHole, title: 'Mirror across Y', label: 'Mirror Y', icon: ICONS.mirror }),
+    btnInMenu({ onClick: handleMirrorZ, disabled: !canHole, title: 'Mirror across Z', label: 'Mirror Z', icon: ICONS.mirror }),
+  )
+
   return (
-    <div className="bf-toolbar">
-      {/* Left: brand + name + file */}
+    <div className={`bf-toolbar${iconOnly ? ' bf-icon-only' : ''}${moreMode ? ' bf-more-mode' : ''}`} ref={barRef}>
+      {/* Left: brand + name + file cluster */}
       <span className="bf-brand">BoolForge</span>
       <input
         className="bf-design-name"
@@ -200,21 +293,22 @@ export default function Toolbar() {
       />
       <div className="bf-toolbar-sep" />
       <div className="bf-toolbar-group">
-        <button className="bf-btn" onClick={handleNew} title="New design" aria-label="New design">
-          {ICONS.new} New
-        </button>
+        {btn({ onClick: handleNew, title: 'New design', label: 'New', icon: ICONS.new })}
 
         {/* Open: file picker + Examples submenu (if index.json exists) */}
-        <div className="bf-toolbar-group" style={{ position: 'relative' }}>
-          <button className="bf-btn" onClick={() => setOpenOpen(!openOpen)} title="Open file or example" aria-label="Open">
-            {ICONS.open} Open {ICONS.caretDown}
+        <div className="bf-toolbar-group bf-dropdown-wrap" style={{ position: 'relative' }}>
+          <button
+            className="bf-btn"
+            onClick={() => { setOpenOpen(!openOpen); setExportOpen(false); setMoreOpen(false) }}
+            title="Open file or example"
+            aria-label="Open"
+          >
+            {ICONS.open}
+            <span>Open</span>
+            {ICONS.caretDown}
           </button>
           {openOpen && (
-            <div style={{
-              position: 'absolute', top: '100%', left: 0, background: '#fff',
-              border: '1px solid #dde3ea', borderRadius: 4, minWidth: 160,
-              boxShadow: '0 4px 12px rgba(0,0,0,0.15)', zIndex: 1000, padding: '4px 0',
-            }}>
+            <div className="bf-dropdown" style={{ left: 0, minWidth: 160 }}>
               <button className="bf-btn" style={{ width: '100%', borderRadius: 0, justifyContent: 'flex-start', padding: '6px 12px', border: 'none' }} onClick={handleOpenFile}>
                 Open file…
               </button>
@@ -235,75 +329,67 @@ export default function Toolbar() {
           )}
         </div>
 
-        <button className="bf-btn" onClick={handleSave} title="Save design" aria-label="Save design">
-          {ICONS.save} Save
-        </button>
-        <button className="bf-btn" onClick={handleImport} title="Import STL / OBJ" aria-label="Import">
-          {ICONS.open} Import
-        </button>
+        {btn({ onClick: handleSave, title: 'Save design', label: 'Save', icon: ICONS.save })}
+        {btn({ onClick: handleImport, title: 'Import STL / OBJ', label: 'Import', icon: ICONS.open })}
       </div>
 
       <div className="bf-toolbar-sep" />
 
-      {/* Middle: edit */}
+      {/* Middle: edit cluster */}
       <div className="bf-toolbar-group">
-        <button className="bf-btn" disabled={pastLen === 0} onClick={undo} title="Undo (Ctrl+Z)" aria-label="Undo">
-          {ICONS.undo} Undo
-        </button>
-        <button className="bf-btn" disabled={futureLen === 0} onClick={redo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
-          {ICONS.redo} Redo
-        </button>
-        <button className="bf-btn" disabled={selLen === 0} onClick={handleCopy} title="Copy (Ctrl+C)" aria-label="Copy">
-          {ICONS.copy} Copy
-        </button>
-        <button className="bf-btn" disabled={!useStore.getState().clipboard} onClick={handlePaste} title="Paste (Ctrl+V)" aria-label="Paste">
-          {ICONS.paste} Paste
-        </button>
-        <button className="bf-btn" disabled={!canDup} onClick={handleDuplicate} title="Duplicate (Ctrl+D)" aria-label="Duplicate">
-          {ICONS.duplicate} Duplicate
-        </button>
-        <button className="bf-btn bf-btn-danger" disabled={!canDelete} onClick={handleDelete} title="Delete (Del)" aria-label="Delete">
-          {ICONS.delete} Delete
-        </button>
+        {btn({ disabled: pastLen === 0, onClick: undo, title: 'Undo (Ctrl+Z)', label: 'Undo', icon: ICONS.undo })}
+        {btn({ disabled: futureLen === 0, onClick: redo, title: 'Redo (Ctrl+Shift+Z)', label: 'Redo', icon: ICONS.redo })}
+        {!moreMode && btn({ disabled: selLen === 0, onClick: handleCopy, title: 'Copy (Ctrl+C)', label: 'Copy', icon: ICONS.copy })}
+        {!moreMode && btn({ disabled: !useStore.getState().clipboard, onClick: handlePaste, title: 'Paste (Ctrl+V)', label: 'Paste', icon: ICONS.paste })}
+        {btn({ disabled: !canDup, onClick: handleDuplicate, title: 'Duplicate (Ctrl+D)', label: 'Duplicate', icon: ICONS.duplicate })}
+        {btn({ danger: true, disabled: !canDelete, onClick: handleDelete, title: 'Delete (Del)', label: 'Delete', icon: ICONS.delete })}
       </div>
 
       <div className="bf-toolbar-sep" />
 
-      {/* Group / Hole / Mirror */}
+      {/* Group / Hole / (Mirror when there is room) */}
       <div className="bf-toolbar-group">
-        <button className="bf-btn" disabled={!canGroup} onClick={handleGroup} title="Group (Ctrl+G)" aria-label="Group">
-          {ICONS.group} Group
-        </button>
-        <button className="bf-btn" disabled={!canUngroup} onClick={handleUngroup} title="Ungroup (Ctrl+Shift+G)" aria-label="Ungroup">
-          {ICONS.ungroup} Ungroup
-        </button>
-        <button className="bf-btn" disabled={!canHole} onClick={handleHole} title="Toggle hole (H)" aria-label="Toggle hole">
-          {ICONS.hole} Hole
-        </button>
-        <button className="bf-btn" disabled={!canHole} onClick={handleMirrorX} title="Mirror across X" aria-label="Mirror X">
-          {ICONS.mirror} X
-        </button>
-        <button className="bf-btn" disabled={!canHole} onClick={handleMirrorY} title="Mirror across Y" aria-label="Mirror Y">
-          {ICONS.mirror} Y
-        </button>
-        <button className="bf-btn" disabled={!canHole} onClick={handleMirrorZ} title="Mirror across Z" aria-label="Mirror Z">
-          {ICONS.mirror} Z
-        </button>
+        {btn({ disabled: !canGroup, onClick: handleGroup, title: 'Group (Ctrl+G)', label: 'Group', icon: ICONS.group })}
+        {btn({ disabled: !canUngroup, onClick: handleUngroup, title: 'Ungroup (Ctrl+Shift+G)', label: 'Ungroup', icon: ICONS.ungroup })}
+        {btn({ disabled: !canHole, onClick: handleHole, title: 'Toggle hole (H)', label: 'Hole', icon: ICONS.hole })}
+        {!moreMode && btn({ disabled: !canHole, onClick: handleMirrorX, title: 'Mirror across X', label: 'X', icon: ICONS.mirror })}
+        {!moreMode && btn({ disabled: !canHole, onClick: handleMirrorY, title: 'Mirror across Y', label: 'Y', icon: ICONS.mirror })}
+        {!moreMode && btn({ disabled: !canHole, onClick: handleMirrorZ, title: 'Mirror across Z', label: 'Z', icon: ICONS.mirror })}
+
+        {/* More ▾ (tight widths) */}
+        <div className="bf-toolbar-group bf-dropdown-wrap" style={{ position: 'relative' }}>
+          <button
+            className="bf-btn"
+            style={{ display: moreMode ? undefined : 'none' }}
+            onClick={() => { setMoreOpen(!moreOpen); setOpenOpen(false); setExportOpen(false) }}
+            title="More actions"
+            aria-label="More actions"
+          >
+            More {ICONS.caretDown}
+          </button>
+          {moreOpen && (
+            <div className="bf-dropdown" style={{ right: 0, minWidth: 150 }}>
+              {moreItems}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="bf-toolbar-sep" />
 
       {/* Export dropdown */}
-      <div className="bf-toolbar-group" style={{ position: 'relative' }}>
-        <button className="bf-btn" onClick={() => setExportOpen(!exportOpen)} title="Export mesh" aria-label="Export">
-          {ICONS.export} Export
+      <div className="bf-toolbar-group bf-dropdown-wrap" style={{ position: 'relative' }}>
+        <button
+          className="bf-btn"
+          onClick={() => { setExportOpen(!exportOpen); setOpenOpen(false); setMoreOpen(false) }}
+          title="Export mesh"
+          aria-label="Export"
+        >
+          {ICONS.export}
+          <span>Export</span>
         </button>
         {exportOpen && (
-          <div style={{
-            position: 'absolute', top: '100%', left: 0, background: '#fff',
-            border: '1px solid #dde3ea', borderRadius: 4, minWidth: 120,
-            boxShadow: '0 4px 12px rgba(0,0,0,0.15)', zIndex: 1000, padding: '4px 0',
-          }}>
+          <div className="bf-dropdown" style={{ left: 0, minWidth: 120 }}>
             {(['stl', 'stl-ascii', 'obj', '3mf'] as const).map((fmt) => (
               <button
                 key={fmt}
@@ -320,18 +406,18 @@ export default function Toolbar() {
 
       <div className="bf-toolbar-sep" />
 
-      {/* Snap control */}
+      {/* Snap cluster */}
       <div className="bf-toolbar-group">
-        <label style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: 3, cursor: 'pointer' }}>
+        <label className="bf-snap-label" title="Enable grid snap">
           <input type="checkbox" checked={snapEnabled} onChange={(e) => handleSnapChange(e.target.checked)} />
-          Snap
+          <span>Snap</span>
         </label>
         <select
-          className="bf-input"
-          style={{ height: '22px', width: 60, fontSize: '11px' }}
+          className="bf-input bf-grid-step"
           value={gridStep}
           onChange={(e) => handleGridStepChange(parseFloat(e.target.value))}
           title="Grid snap step"
+          aria-label="Grid snap step"
         >
           {[0.1, 0.25, 0.5, 1, 2, 5, 10].map((s) => (
             <option key={s} value={s}>{s}mm</option>
@@ -342,14 +428,12 @@ export default function Toolbar() {
       {/* Spacer pushes help to the right */}
       <div style={{ flex: 1 }} />
 
-      <button
-        className="bf-btn"
-        onClick={() => (window as any).__bfToggleHelp?.()}
-        title="Keyboard shortcuts (?)"
-        aria-label="Keyboard shortcuts"
-      >
-        ?
-      </button>
+      {btn({
+        onClick: () => (window as any).__bfToggleHelp?.(),
+        title: 'Keyboard shortcuts (?)',
+        label: '?',
+        icon: null,
+      })}
     </div>
   )
 }

@@ -12,6 +12,7 @@
 import * as THREE from 'three'
 import { useStore } from '../model/store'
 import { eulerToQuat, quatToEuler } from '../model/ops'
+import { rotateAboutCenter } from './pivot'
 import { THEME, type ViewportScene } from './scene'
 import type { Vec3 } from '../model/types'
 
@@ -327,8 +328,14 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     if (rect.height < 2) return
     const target = new THREE.Vector3(p[0], p[1], p[2])
     const camDist = camera.position.distanceTo(target)
-    const fovRad = camera.fov * DEG2RAD
-    const worldPerPixel = (2 * camDist * Math.tan(fovRad / 2)) / rect.height
+    // Perspective: project via the vertical fov; ortho: worldPerPixel from the frustum.
+    let worldPerPixel: number
+    if (camera instanceof THREE.PerspectiveCamera) {
+      worldPerPixel = (2 * camDist * Math.tan((camera.fov * DEG2RAD) / 2)) / rect.height
+    } else {
+      const ortho = camera as THREE.OrthographicCamera
+      worldPerPixel = ((ortho.top - ortho.bottom) / 2) / rect.height
+    }
     const scale = worldPerPixel * HANDLE_PX
 
     state.handles = []
@@ -602,7 +609,14 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
       const idx: 0 | 1 | 2 = kind === 'rz' ? 2 : kind === 'rx' ? 0 : 1
       const rot: Vec3 = [...base.rotation]
       rot[idx] = Math.round((base.rotation[idx] + deltaDeg) * 1e6) / 1e6
-      applyPatch({ position: base.position, rotation: rot })
+      // Rotate about the bbox center: compensate position so the world-space
+      // center (local [0,0,h/2]) stays fixed (Tinkercad behavior).
+      const t = rotateAboutCenter(
+        { position: base.position, rotation: base.rotation },
+        base.size,
+        rot,
+      )
+      applyPatch({ position: t.position, rotation: t.rotation })
       const arc = state.handles.find((h) => h.kind === kind)
       showLabelAtScreen(labelA, (arc ? arc.screen.x : mx) + 22, (arc ? arc.screen.y : my) - 14, `${Math.round(rot[idx])}°`)
       return
@@ -798,10 +812,11 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
   ;(window as any).__bf = (window as any).__bf ?? {}
   ;(window as any).__bf.debugHandles = debugHandles
   // Debug: expose camera state + a local-frame projection probe for e2e.
-  ;(window as any).__bf.debugCamera = (): { pos: [number, number, number]; up: [number, number, number]; target: [number, number, number]; fov: number } => {
+  ;(window as any).__bf.debugCamera = (): { pos: [number, number, number]; up: [number, number, number]; target: [number, number, number]; fov: number; isOrtho: boolean } => {
     const p = camera.position
     const up = camera.up
-    return { pos: [p.x, p.y, p.z], up: [up.x, up.y, up.z], target: [controls.target.x, controls.target.y, controls.target.z], fov: camera.fov }
+    const fov = camera instanceof THREE.PerspectiveCamera ? camera.fov : 0
+    return { pos: [p.x, p.y, p.z], up: [up.x, up.y, up.z], target: [controls.target.x, controls.target.y, controls.target.z], fov, isOrtho: camera instanceof THREE.OrthographicCamera }
   }
   // Debug probe: replicate toLocalXY for a given screen point and base.
   ;(window as any).__bf.debugLocalXY = (screenX: number, screenY: number, base: { size: number[]; position: number[]; rotation: number[] }): { world: [number, number, number] | null; local: [number, number] | null } => {

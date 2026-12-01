@@ -1,6 +1,7 @@
 // BoolForge viewport — React wrapper that mounts scene + sync + selection +
-// gizmo + keyboard into a div filling its parent.
+// gizmo + keyboard + handles + view cube into a div filling its parent.
 import React, { useEffect, useRef, useState } from 'react'
+import * as THREE from 'three'
 import { useStore } from '../model/store'
 import { createViewportScene, type ViewName } from './scene'
 import { createSync } from './sync'
@@ -9,18 +10,25 @@ import { createGizmo } from './gizmo'
 import { createKeyboard } from './keyboard'
 import { createHandles } from './handles'
 import { createDropHandlers } from './drop'
+import { createViewCube, type ViewCubeHandle } from './ViewCube'
 
-const VIEW_BUTTONS: Array<{ name: ViewName; label: string }> = [
-  { name: 'home', label: 'Home' },
-  { name: 'top', label: 'Top' },
-  { name: 'front', label: 'Front' },
-  { name: 'right', label: 'Right' },
-]
+const BTN_STYLE: React.CSSProperties = {
+  width: 100,
+  height: 26,
+  fontSize: 11,
+  fontWeight: 600,
+  border: '1px solid #dde3ea',
+  borderRadius: 4,
+  background: '#fff',
+  color: '#2d3748',
+  cursor: 'pointer',
+}
 
 export default function Viewport() {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const settings = useStore((s) => s.doc.settings)
   const [sceneApi, setSceneApi] = useState<ReturnType<typeof createViewportScene> | null>(null)
+  const [ortho, setOrtho] = useState(false)
 
   useEffect(() => {
     const container = containerRef.current
@@ -36,6 +44,7 @@ export default function Viewport() {
     // always win over mesh picking / marquee.
     const handles = createHandles(scene)
     const dropHandlers = createDropHandlers(scene)
+    const viewCube = createViewCube(scene, container)
     const containerEl = container
     containerEl.addEventListener('dragover', dropHandlers.onDragOver)
     containerEl.addEventListener('drop', dropHandlers.onDrop)
@@ -47,6 +56,23 @@ export default function Viewport() {
     ;(window as any).__bf.viewportScene = scene
     ;(window as any).__bf.setViewport = (v: string) => scene.setView(v as ViewName)
     ;(window as any).__bfViewportSetView = (window as any).__bf.setViewport
+    // Debug hook: view-cube screen rect + per-face screen centers (canvas-relative).
+    ;(window as any).__bf.debugViewCube = (): {
+      cube: { x: number; y: number; width: number; height: number }
+      faces: Record<string, [number, number] | null>
+      internals?: unknown
+    } => ({
+      cube: viewCube.getScreenPos(),
+      faces: {
+        top: viewCube.getFaceCenter('top'),
+        bottom: viewCube.getFaceCenter('bottom'),
+        front: viewCube.getFaceCenter('front'),
+        back: viewCube.getFaceCenter('back'),
+        left: viewCube.getFaceCenter('left'),
+        right: viewCube.getFaceCenter('right'),
+      },
+      internals: viewCube.debugInternals(),
+    })
 
     setSceneApi(scene)
     return () => {
@@ -55,12 +81,14 @@ export default function Viewport() {
       gizmo.dispose()
       keyboard.dispose()
       handles.dispose()
+      viewCube.dispose()
       containerEl.removeEventListener('dragover', dropHandlers.onDragOver)
       containerEl.removeEventListener('drop', dropHandlers.onDrop)
       delete (window as any).__bfSetGizmoMode
       delete (window as any).__bfViewportSetView
       delete (window as any).__bf.setViewport
       delete (window as any).__bf.viewportScene
+      delete (window as any).__bf.debugViewCube
       scene.dispose()
       setSceneApi(null)
     }
@@ -68,6 +96,18 @@ export default function Viewport() {
 
   // Track settings changes for the bottom-left overlay.
   const gridStep = settings.gridStep
+
+  const handleToggleProjection = () => {
+    if (!sceneApi) return
+    sceneApi.toggleProjection()
+    setOrtho(sceneApi.isOrtho())
+  }
+
+  const handleFitAll = () => {
+    if (!sceneApi) return
+    // Frame all objects with margin (F does the same for the selection).
+    sceneApi.fitToBox(new THREE.Box3().setFromObject(sceneApi.objectsRoot))
+  }
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
@@ -92,39 +132,33 @@ export default function Viewport() {
         Units: mm · Snap: {gridStep} mm
       </div>
 
-      {/* Top-right: view selector */}
+      {/* Top-right: navigation cube + Home / Fit all / Projection */}
       <div
         style={{
           position: 'absolute',
           top: 12,
           right: 12,
           display: 'flex',
-          gap: 4,
-          background: 'rgba(255,255,255,0.85)',
-          padding: 4,
-          borderRadius: 6,
-          boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 6,
+          pointerEvents: 'none',
         }}
       >
-        {VIEW_BUTTONS.map((v) => (
-          <button
-            key={v.name}
-            onClick={() => sceneApi?.setView(v.name)}
-            style={{
-              padding: '3px 10px',
-              fontSize: 11,
-              border: 'none',
-              borderRadius: 4,
-              background: 'transparent',
-              color: '#2d3748',
-              cursor: 'pointer',
-            }}
-            onMouseEnter={(e) => (e.currentTarget.style.background = '#e2e8f0')}
-            onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-          >
-            {v.label}
-          </button>
-        ))}
+        <button className="bf-vc-btn" style={BTN_STYLE} onClick={() => sceneApi?.setView('home')} title="Home view">
+          Home
+        </button>
+        <button className="bf-vc-btn" style={BTN_STYLE} onClick={handleFitAll} title="Fit all (F)">
+          Fit all
+        </button>
+        <button
+          className={`bf-vc-btn${ortho ? ' active' : ''}`}
+          style={{ ...BTN_STYLE, background: ortho ? '#1e88ff' : '#fff', color: ortho ? '#fff' : '#2d3748', borderColor: ortho ? '#1e88ff' : '#dde3ea' }}
+          onClick={handleToggleProjection}
+          title="Toggle Perspective / Orthographic (O)"
+        >
+          {ortho ? 'Ortho' : 'Perspective'}
+        </button>
       </div>
     </div>
   )

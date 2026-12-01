@@ -28,6 +28,8 @@ export const def: ShapeDef = {
       // Bottom rim: cut below a cone that tapers from r+b (at z=0) to r (at z=b).
       const rimBottom = Manifold.cylinder(b, r + b, r, sides).translate([0, 0, 0])
       m = m.subtract(rimTop).subtract(rimBottom)
+      rimTop.delete()
+      rimBottom.delete()
     }
     return applyMirror(fitToSize(m, size), params)
   },

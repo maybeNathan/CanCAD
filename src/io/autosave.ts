@@ -2,7 +2,7 @@
 // Works with any storage object implementing getItem/setItem/removeItem.
 // Default: globalThis.localStorage when present.
 
-import type { Doc } from '../model/types'
+import type { Doc, DocNode } from '../model/types'
 import { serializeDoc, parseDoc } from './project'
 
 export interface StorageAdapter {
@@ -13,6 +13,7 @@ export interface StorageAdapter {
 
 const INDEX_KEY = 'boolforge:index'
 const DESIGN_KEY_PREFIX = 'boolforge:design:'
+const THUMB_KEY_PREFIX = 'boolforge:thumb:'
 
 function designKey(id: string): string {
   return `${DESIGN_KEY_PREFIX}${id}`
@@ -142,6 +143,90 @@ export function setLastOpened(
 ): void {
   const store = storage ?? getGlobalStorage()
   store.setItem('boolforge:last-opened', id)
+}
+
+/**
+ * Save a thumbnail data URL for a design.
+ */
+export function saveThumbnail(
+  id: string,
+  dataUrl: string,
+  storage?: StorageAdapter,
+): void {
+  const store = storage ?? getGlobalStorage()
+  store.setItem(`${THUMB_KEY_PREFIX}${id}`, dataUrl)
+}
+
+/**
+ * Load a thumbnail data URL for a design. Returns null if not found.
+ */
+export function loadThumbnail(
+  id: string,
+  storage?: StorageAdapter,
+): string | null {
+  const store = storage ?? getGlobalStorage()
+  return store.getItem(`${THUMB_KEY_PREFIX}${id}`)
+}
+
+/**
+ * Rename a design in the index.
+ */
+export function renameDesign(
+  id: string,
+  newName: string,
+  storage?: StorageAdapter,
+): void {
+  const store = storage ?? getGlobalStorage()
+  const indexRaw = store.getItem(INDEX_KEY)
+  if (!indexRaw) return
+
+  let index: Array<{ id: string; name: string; updatedAt: string }>
+  try {
+    index = JSON.parse(indexRaw)
+  } catch {
+    return
+  }
+
+  const entry = index.find((e) => e.id === id)
+  if (entry) {
+    entry.name = newName
+    entry.updatedAt = new Date().toISOString()
+    store.setItem(INDEX_KEY, JSON.stringify(index))
+  }
+}
+
+/**
+ * Duplicate a design. Copies the doc under a new id and updates the index.
+ * Returns the new design id.
+ */
+export function duplicateDesign(
+  id: string,
+  storage?: StorageAdapter,
+): string {
+  const doc = loadDesign(id, storage)
+  if (!doc) throw new Error(`Design "${id}" not found`)
+
+  const newId = `id_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  const newDoc: Doc = { ...doc, name: `${doc.name} (copy)` }
+
+  // Re-key all nodes to new ids and update parentId references.
+  const idMap: Record<string, string> = {}
+  const newNodes: Record<string, DocNode> = {}
+  for (const [nodeId, node] of Object.entries(doc.nodes)) {
+    const newKey = `${nodeId}_copy_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+    idMap[nodeId] = newKey
+    const newNode: DocNode = {
+      ...node,
+      id: newKey,
+      parentId: node.parentId ? (idMap[node.parentId] ?? node.parentId) : null,
+    }
+    newNodes[newKey] = newNode
+  }
+  newDoc.nodes = newNodes
+  newDoc.rootOrder = Object.keys(newNodes)
+
+  saveDesign(newId, newDoc, storage)
+  return newId
 }
 
 /**

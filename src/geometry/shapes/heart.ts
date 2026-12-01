@@ -15,6 +15,7 @@ export const def: ShapeDef = {
     const pts = center2(heartPoints(64))
     const cs = contour(wasm, pts)
     const m = cs.extrude(size[2])
+    cs.delete()
     return applyMirror(fitToSize(m, size), params)
   },
 }

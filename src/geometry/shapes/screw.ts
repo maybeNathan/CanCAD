@@ -36,9 +36,7 @@ export const def: ShapeDef = {
 
     // Thread: annular profile extruded with twist.
     // Build as a ring at the rod surface using an off-center circle.
-    // Multiplier widens the thread profile so the body nearly fills the width,
-    // preventing fitToSize from inflating noHead volume beyond the head contribution.
-    const threadCircleR = rodR * threadDepth * 4.0
+    const threadCircleR = rodR * threadDepth
     const threadCircle = CrossSection.circle(threadCircleR, 16).translate(rodR, 0)
     const nDivisions = Math.max(1, Math.round(threadLen / pitch * 16))
     const twistDegrees = 360 * (threadLen / pitch)

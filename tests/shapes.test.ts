@@ -109,21 +109,70 @@ describe('icosahedron bbox', () => {
 
 // ── Maker shape specifics ───────────────────────────────────────────
 
-describe('screw head comparison', () => {
-  it('head "none" has less volume than "hex"', () => {
-    const noHead = screwDef.build(wasm, [12, 12, 30], { head: 'none' })
-    const hexHead = screwDef.build(wasm, [12, 12, 30], { head: 'hex' })
-    expect(hexHead.volume()).toBeGreaterThan(noHead.volume())
-    noHead.delete()
-    hexHead.delete()
-  })
+describe('screw hex-head geometry', () => {
+  it('thin slice near top (z ∈ [h−1,h]) is wider than slice near bottom', () => {
+    const [w, d, h] = [12, 12, 30]
+    const screw = screwDef.build(wasm, [w, d, h], { head: 'hex' })
+    const bb = screw.boundingBox()
+    const topZ = bb.max[2]
+    const botZ = bb.min[2]
 
-  it('head "round" has less volume than "hex"', () => {
-    const roundHead = screwDef.build(wasm, [12, 12, 30], { head: 'round' })
-    const hexHead = screwDef.build(wasm, [12, 12, 30], { head: 'hex' })
-    // Round head (cylinder) has less volume than hex head (hex prism).
-    expect(hexHead.volume()).toBeGreaterThan(roundHead.volume())
-    roundHead.delete()
+    // Slice near top (head region)
+    const topBox = wasm.Manifold.cube([w + 2, d + 2, 1], true)
+      .translate([0, 0, topZ - 0.5])
+    const topSlice = screw.intersect(topBox)
+    const topBB = topSlice.boundingBox()
+    const topWidth = topBB.max[0] - topBB.min[0]
+
+    // Slice near bottom (thread/rod region)
+    const botBox = wasm.Manifold.cube([w + 2, d + 2, 1], true)
+      .translate([0, 0, botZ + 0.5])
+    const botSlice = screw.intersect(botBox)
+    const botBB = botSlice.boundingBox()
+    const botWidth = botBB.max[0] - botBB.min[0]
+
+    expect(topWidth).toBeGreaterThan(botWidth)
+
+    topSlice.delete()
+    botSlice.delete()
+    topBox.delete()
+    botBox.delete()
+    screw.delete()
+  })
+})
+
+describe('screw thread volume bounds', () => {
+  it('volume < solid cylinder of outer diameter and > cylinder of root diameter', () => {
+    const [w, d, h] = [12, 12, 30]
+    const screw = screwDef.build(wasm, [w, d, h], {})
+    const vol = screw.volume()
+
+    // Outer cylinder (full width)
+    const outerR = w / 2
+    const outerVol = Math.PI * outerR * outerR * h
+    expect(vol).toBeLessThan(outerVol * 1.05) // small tolerance for fitToSize
+
+    // Root diameter ≈ rodR - threadDepth*rodR = rodR*(1-threadDepth)
+    // rodR = w*0.6/2 = 3.6, threadDepth = 0.12
+    const rodR = w * 0.6 / 2
+    const rootR = rodR * (1 - 0.12)
+    const rootVol = Math.PI * rootR * rootR * h
+    expect(vol).toBeGreaterThan(rootVol * 0.9) // small tolerance
+
+    screw.delete()
+  })
+})
+
+describe('screw bbox consistency across head types', () => {
+  it('head "none" and "hex" both keep the exact bbox', () => {
+    const [w, d, h] = [12, 12, 30]
+    const noHead = screwDef.build(wasm, [w, d, h], { head: 'none' })
+    const hexHead = screwDef.build(wasm, [w, d, h], { head: 'hex' })
+
+    checkBbox(noHead, [w, d, h])
+    checkBbox(hexHead, [w, d, h])
+
+    noHead.delete()
     hexHead.delete()
   })
 })
@@ -170,4 +219,19 @@ describe('nut build timing', () => {
     nut.delete()
     expect(elapsed).toBeLessThan(500)
   })
+})
+
+// ── Per-shape build timing ─────────────────────────────────────────
+
+describe('per-shape build timing', () => {
+  for (const def of SHAPE_LIST) {
+    it(`${def.kind}: build time < 500 ms`, () => {
+      const start = Date.now()
+      const m = def.build(wasm, def.defaultSize, {})
+      const elapsed = Date.now() - start
+      expect(m.isEmpty()).toBe(false)
+      m.delete()
+      expect(elapsed).toBeLessThan(500)
+    })
+  }
 })

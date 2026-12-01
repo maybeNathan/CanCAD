@@ -60,8 +60,15 @@ export const def: ShapeDef = {
     }
 
     let cs: any = sections[0]
-    for (let i = 1; i < sections.length; i++) cs = CrossSection.union(cs, sections[i])
+    for (let i = 1; i < sections.length; i++) {
+      const prev = cs
+      cs = CrossSection.union(cs, sections[i])
+      prev.delete()
+      sections[i].delete()
+    }
+    sections.length = 0
     const extruded = cs.extrude(h)
+    cs.delete()
     return applyMirror(fitToSize(extruded, size), params)
   },
 }

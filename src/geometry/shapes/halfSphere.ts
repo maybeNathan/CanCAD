@@ -22,6 +22,8 @@ export const def: ShapeDef = {
     const cutter = Manifold.cube([w + 2 * r, d + 2 * r, r + 1], true)
       .translate([0, 0, -(r + 1) / 2])
     const m = sphere.subtract(cutter)
+    sphere.delete()
+    cutter.delete()
     return applyMirror(fitToSize(m, size), params)
   },
 }

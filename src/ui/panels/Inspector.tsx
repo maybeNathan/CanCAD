@@ -171,7 +171,7 @@ function ShapeInspector({
         <button className={solidMode === 'solid' ? 'active' : ''} onClick={() => {
           if (solidMode !== 'solid') { onSolidModeChange('solid'); setHole(false) }
         }}>
-          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: node.color, marginRight: 4 }} />
+          <span style={{ width: 10, height: 10, borderRadius: '50%', background: node.color }} />
           Solid
         </button>
         <button className={solidMode === 'hole' ? 'active' : ''} onClick={handleToggleHole}>
@@ -497,7 +497,7 @@ function ParamField({ spec, value, onChange }: {
   if (spec.type === 'boolean') {
     return (
       <div className="bf-field">
-        <span className="bf-field-label" title={spec.label}>{spec.label.slice(0, 3)}</span>
+        <span className="bf-field-label" title={spec.label}>{spec.label}</span>
         <input
           type="checkbox"
           checked={!!value}
@@ -510,7 +510,7 @@ function ParamField({ spec, value, onChange }: {
   if (spec.type === 'select' && spec.options) {
     return (
       <div className="bf-field">
-        <span className="bf-field-label" title={spec.label}>{spec.label.slice(0, 3)}</span>
+        <span className="bf-field-label" title={spec.label}>{spec.label}</span>
         <select
           className="bf-input"
           value={String(value)}
@@ -528,7 +528,7 @@ function ParamField({ spec, value, onChange }: {
   // number / int / string
   return (
     <div className="bf-field">
-      <span className="bf-field-label" title={spec.label}>{spec.label.slice(0, 3)}</span>
+      <span className="bf-field-label" title={spec.label}>{spec.label}</span>
       <input
         className="bf-input"
         type={spec.type === 'string' ? 'text' : 'number'}

@@ -306,7 +306,7 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
         p = new THREE.Vector3(-d * 0.55, -d * 0.7, d * 0.65)
         break
       case 'top':
-        p = tgt.clone().add(new THREE.Vector3(0, 0.001, d))
+        p = tgt.clone().add(new THREE.Vector3(0, -0.001, d)) // tiny −Y offset: screen-up = +Y (front at bottom)
         break
       case 'front':
         p = tgt.clone().add(new THREE.Vector3(0, -d, d * 0.05))
@@ -321,7 +321,7 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
         p = tgt.clone().add(new THREE.Vector3(-d, 0, d * 0.05))
         break
       case 'bottom':
-        p = tgt.clone().add(new THREE.Vector3(0, 0.001, -d))
+        p = tgt.clone().add(new THREE.Vector3(0, -0.001, -d))
         break
     }
     startTween(p, tgt)

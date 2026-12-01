@@ -91,8 +91,11 @@
 .bf-field-label {
   font-size: 12px;
   color: var(--bf-header);
-  width: 18px;
-  text-align: center;
+  width: 88px;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   flex-shrink: 0;
 }
 
@@ -188,6 +191,11 @@
   height: 28px;
   padding: 0 8px;
   font-size: 12px;
+  color: #344050;
+}
+
+.bf-toolbar .bf-btn:hover:not(:disabled) {
+  background: #eef3f9;
 }
 
 .bf-brand {
@@ -362,11 +370,17 @@
   background: #fff;
   font: inherit;
   font-size: 12px;
+  line-height: 1;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
+}
+
+.bf-solid-hole button > span {
+  display: inline-block;
+  flex-shrink: 0;
 }
 
 .bf-solid-hole button:last-child {

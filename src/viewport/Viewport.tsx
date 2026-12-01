@@ -14,14 +14,16 @@ import { createViewCube, type ViewCubeHandle } from './ViewCube'
 
 const BTN_STYLE: React.CSSProperties = {
   width: 100,
-  height: 26,
+  height: 24,
   fontSize: 11,
   fontWeight: 600,
+  lineHeight: '22px',
   border: '1px solid #dde3ea',
   borderRadius: 4,
   background: '#fff',
   color: '#2d3748',
   cursor: 'pointer',
+  padding: 0,
 }
 
 export default function Viewport() {
@@ -132,17 +134,21 @@ export default function Viewport() {
         Units: mm · Snap: {gridStep} mm
       </div>
 
-      {/* Top-right: navigation cube + Home / Fit all / Projection */}
+      {/* Top-right: Home / Fit all / Projection — compact stack directly
+          beneath the navigation cube (which the ViewCube module inserts at
+          top:12, right:12, 100 px tall). */}
       <div
         style={{
           position: 'absolute',
-          top: 12,
+          top: 118,
           right: 12,
           display: 'flex',
           flexDirection: 'column',
-          alignItems: 'center',
-          gap: 6,
-          pointerEvents: 'none',
+          alignItems: 'stretch',
+          gap: 4,
+          width: 100,
+          pointerEvents: 'auto',
+          zIndex: 10,
         }}
       >
         <button className="bf-vc-btn" style={BTN_STYLE} onClick={() => sceneApi?.setView('home')} title="Home view">

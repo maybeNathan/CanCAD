@@ -212,7 +212,24 @@ export function createSync(scene: ViewportScene): ViewportSync {
 
       const hash = nodeHash(node, doc)
       const existing = entries.get(id)
-      if (existing && existing.hash === hash) continue // geometry unchanged
+      const isSelected = selected.has(id)
+      const hasOutline = existing?.selEdges != null
+
+      // Cached entry: geometry unchanged, but selection may have changed
+      // (this runs on every store update, not only on geometry changes).
+      if (existing && existing.hash === hash) {
+        if (isSelected && !hasOutline) {
+          const lines = makeSelectionLines(existing.mesh.geometry)
+          lines.userData.nodeId = id
+          objectsRoot.add(lines)
+          existing.selEdges = lines
+        } else if (!isSelected && hasOutline) {
+          objectsRoot.remove(existing.selEdges)
+          disposeObject(existing.selEdges)
+          existing.selEdges = null
+        }
+        continue
+      }
 
       let geometry: THREE.BufferGeometry
       try {
@@ -222,15 +239,10 @@ export function createSync(scene: ViewportScene): ViewportSync {
         console.error(`evaluate failed for ${id}`, err)
         continue
       }
-      if (existing && existing.selEdges && selected.has(id)) {
-        // Geometry rebuilt while selected: refresh the outline to match.
-        objectsRoot.remove(existing.selEdges)
-        disposeObject(existing.selEdges)
-        existing.selEdges = null
-      }
 
       if (existing) {
-        // Replace geometry + material; dispose the old ones.
+        // Replace geometry + material; dispose the old ones (including any
+        // outline, which is rebuilt below if the node is still selected).
         objectsRoot.remove(existing.mesh)
         disposeObject(existing.mesh)
         if (existing.holeEdges) {
@@ -254,7 +266,7 @@ export function createSync(scene: ViewportScene): ViewportSync {
         objectsRoot.add(holeEdges)
       }
 
-      const selEdges = selected.has(id) ? makeSelectionLines(geometry) : null
+      const selEdges = isSelected ? makeSelectionLines(geometry) : null
       if (selEdges) {
         selEdges.userData.nodeId = id
         objectsRoot.add(selEdges)

@@ -75,15 +75,20 @@ export function createViewCube(scene: ViewportScene, container: HTMLElement): Vi
   canvas.style.height = `${SIZE}px`
   canvas.style.display = 'block'
   canvas.style.pointerEvents = 'auto'
-  // Insert first: the React overlay divs (units / cube buttons) are later siblings
-  // with absolute positioning, so DOM order puts them on top and would otherwise
-  // swallow the cube's pointer events.
+  canvas.style.position = 'absolute'
+  canvas.style.top = '12px'
+  canvas.style.right = '12px'
+  canvas.style.left = 'auto'
+  canvas.style.zIndex = '10'
+  // Insert first: the React overlay divs are later siblings with absolute
+  // positioning; keeping the cube as the first child but at z-index 10 means
+  // its pointer events are not swallowed by siblings that lack z-index.
   container.insertBefore(canvas, container.firstChild)
 
   const cubeScene = new THREE.Scene()
   const cam = new THREE.OrthographicCamera(-1.7, 1.7, 1.7, -1.7, 0.1, 10)
-  cam.position.set(0, 0, 4)
-  cam.up.set(0, 0, 1) // match the main camera's Z-up world orientation
+  cam.position.set(0, -4, 0)
+  cam.up.set(0, 0, 1) // Z-up world, like the main camera
   cam.lookAt(0, 0, 0)
 
   const materials: THREE.MeshBasicMaterial[] = []
@@ -104,10 +109,14 @@ export function createViewCube(scene: ViewportScene, container: HTMLElement): Vi
   // up = (0,0,1) (Z-up world). With cam.quaternion q, the cube is oriented so
   // the face the main camera looks straight at is the one facing the viewer
   // (cube +Z, toward the ortho cam at z = 4).
-  const q = new THREE.Quaternion()
+  // The cube stays fixed in world orientation (its faces ARE the world axes);
+  // the cube camera copies the main camera's orientation and looks at the cube
+  // from the same direction, so the face you see matches the view.
   const syncOrientation = (): void => {
-    q.copy(scene.camera.quaternion)
-    cube.quaternion.copy(q)
+    scene.camera.getWorldDirection(dir)
+    cam.position.copy(dir).multiplyScalar(-4)
+    cam.quaternion.copy(scene.camera.quaternion)
+    cam.updateMatrixWorld()
   }
   scene.onRenderNeeded(syncOrientation)
   syncOrientation()

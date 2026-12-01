@@ -132,6 +132,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     base: null as DragBase | null,
     handles: [] as HandleDef[],
     meshes: [] as THREE.Object3D[],
+    meshByKind: new Map<string, THREE.Object3D>(),
     line: null as THREE.Line | null,
     startAngle: 0,
     startAngleDeg: 0,
@@ -258,6 +259,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     for (const m of state.meshes) root.remove(m)
     state.meshes = []
     state.handles = []
+    state.meshByKind.clear()
     if (state.line) {
       root.remove(state.line)
       state.line = null
@@ -301,7 +303,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     mk('rx', [w / 2 + 0.8, 0, h * 0.5], HANDLE_GEO, ARC_COLORS.rx)
     mk('ry', [0, d / 2 + 0.8, h * 0.5], HANDLE_GEO, ARC_COLORS.ry)
 
-    // Thin vertical line under the height handle.
+    // Thin vertical line from the top face up to the height handle.
     const line = new THREE.Line(
       LINE_GEO,
       new THREE.LineBasicMaterial({ color: 0x666666, transparent: true, opacity: 0.8, depthTest: false, depthWrite: false }),
@@ -327,18 +329,20 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     const rect = canvas.getBoundingClientRect()
     if (rect.height < 2) return
     const target = new THREE.Vector3(p[0], p[1], p[2])
-    const camDist = camera.position.distanceTo(target)
+    const activeCam = controls.object as THREE.Camera
+    const camDist = activeCam.position.distanceTo(target)
     // Perspective: project via the vertical fov; ortho: worldPerPixel from the frustum.
     let worldPerPixel: number
-    if (camera instanceof THREE.PerspectiveCamera) {
-      worldPerPixel = (2 * camDist * Math.tan((camera.fov * DEG2RAD) / 2)) / rect.height
+    if (activeCam instanceof THREE.PerspectiveCamera) {
+      worldPerPixel = (2 * camDist * Math.tan((activeCam.fov * DEG2RAD) / 2)) / rect.height
     } else {
-      const ortho = camera as THREE.OrthographicCamera
+      const ortho = activeCam as THREE.OrthographicCamera
       worldPerPixel = ((ortho.top - ortho.bottom) / 2) / rect.height
     }
     const scale = worldPerPixel * HANDLE_PX
 
     state.handles = []
+    state.meshByKind.clear()
     for (const mesh of state.meshes) {
       const hd = mesh.userData.handle as { kind: HandleKind; local: THREE.Vector3 }
       const world = new THREE.Vector3(hd.local.x, hd.local.y, hd.local.z).applyQuaternion(q)
@@ -347,13 +351,14 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
       world.z += p[2]
       mesh.position.copy(world)
       mesh.scale.setScalar(scale)
+      state.meshByKind.set(hd.kind, mesh)
       // Explicit projection (world -> view -> clip) using the same matrices the
       // drag ray inverts, so handle screen positions and pointer->world mapping
       // are guaranteed consistent.
-      camera.updateMatrixWorld(true)
+      activeCam.updateMatrixWorld(true)
       const clip4 = new THREE.Vector4(world.x, world.y, world.z, 1)
-        .applyMatrix4(camera.matrixWorldInverse)
-        .applyMatrix4(camera.projectionMatrix)
+        .applyMatrix4(activeCam.matrixWorldInverse)
+        .applyMatrix4(activeCam.projectionMatrix)
       if (clip4.w <= 0) continue // behind camera
       const ndcX = clip4.x / clip4.w
       const ndcY = clip4.y / clip4.w
@@ -481,17 +486,18 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     // inside the viewport container, offset from the page origin).
     const px = ((e.clientX - rect.left) / rect.width) * 2 - 1
     const py = -((e.clientY - rect.top) / rect.height) * 2 + 1
+    const activeCam = controls.object as THREE.Camera
     // Ensure the camera's world matrix is current.
-    camera.updateMatrixWorld(true)
+    activeCam.updateMatrixWorld(true)
     // Explicit inverse-projection consistent with Vector3.project(): the origin
     // comes from matrixWorld (same source project() inverts via matrixWorldInverse),
     // and the direction is the NDC point unprojected through projectionMatrixInverse
     // then matrixWorld. This guarantees the drag ray matches the handle positions
     // computed by layout() (which uses project()).
-    const camPos = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld)
+    const camPos = new THREE.Vector3().setFromMatrixPosition(activeCam.matrixWorld)
     const unproj = new THREE.Vector4(px, py, 0.5, 1)
-      .applyMatrix4(camera.projectionMatrixInverse)
-      .applyMatrix4(camera.matrixWorld)
+      .applyMatrix4(activeCam.projectionMatrixInverse)
+      .applyMatrix4(activeCam.matrixWorld)
     const worldPoint = new THREE.Vector3(unproj.x / unproj.w, unproj.y / unproj.w, unproj.z / unproj.w)
     raycaster.ray.origin.copy(camPos)
     raycaster.ray.direction.copy(worldPoint.sub(camPos).normalize())
@@ -807,16 +813,27 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
 
   // ---------- Debug hook for e2e ----------
 
-  const debugHandles = (): Array<{ kind: string; x: number; y: number }> =>
-    state.handles.map((h) => ({ kind: h.kind, x: Math.round(h.screen.x * 100) / 100, y: Math.round(h.screen.y * 100) / 100 }))
+  const debugHandles = (): Array<{ kind: string; x: number; y: number; world?: [number, number, number] }> =>
+    state.handles.map((h) => {
+      const mesh = state.meshByKind.get(h.kind)
+      return {
+        kind: h.kind,
+        x: Math.round(h.screen.x * 100) / 100,
+        y: Math.round(h.screen.y * 100) / 100,
+        world: mesh
+          ? [Math.round(mesh.position.x * 100) / 100, Math.round(mesh.position.y * 100) / 100, Math.round(mesh.position.z * 100) / 100]
+          : undefined,
+      }
+    })
   ;(window as any).__bf = (window as any).__bf ?? {}
   ;(window as any).__bf.debugHandles = debugHandles
   // Debug: expose camera state + a local-frame projection probe for e2e.
   ;(window as any).__bf.debugCamera = (): { pos: [number, number, number]; up: [number, number, number]; target: [number, number, number]; fov: number; isOrtho: boolean } => {
-    const p = camera.position
-    const up = camera.up
-    const fov = camera instanceof THREE.PerspectiveCamera ? camera.fov : 0
-    return { pos: [p.x, p.y, p.z], up: [up.x, up.y, up.z], target: [controls.target.x, controls.target.y, controls.target.z], fov, isOrtho: camera instanceof THREE.OrthographicCamera }
+    const active = controls.object as THREE.Camera
+    const p = active.position
+    const up = active.up
+    const fov = active instanceof THREE.PerspectiveCamera ? active.fov : 0
+    return { pos: [p.x, p.y, p.z], up: [up.x, up.y, up.z], target: [controls.target.x, controls.target.y, controls.target.z], fov, isOrtho: active instanceof THREE.OrthographicCamera }
   }
   // Debug probe: replicate toLocalXY for a given screen point and base.
   ;(window as any).__bf.debugLocalXY = (screenX: number, screenY: number, base: { size: number[]; position: number[]; rotation: number[] }): { world: [number, number, number] | null; local: [number, number] | null } => {
@@ -825,7 +842,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     const px = (screenX / rect.width) * 2 - 1
     const py = -(screenY / rect.height) * 2 + 1
     const rc = new THREE.Raycaster()
-    rc.setFromCamera(new THREE.Vector2(px, py), camera)
+    rc.setFromCamera(new THREE.Vector2(px, py), controls.object as THREE.Camera)
     const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -base.position[2])
     const hit = new THREE.Vector3()
     const hitOk = rc.ray.intersectPlane(plane, hit)
@@ -838,7 +855,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
   // Debug: project a world point to canvas-relative screen coords with the live camera.
   ;(window as any).__bf.debugProject = (wx: number, wy: number, wz: number): [number, number] | null => {
     const rect = canvas.getBoundingClientRect()
-    const v = new THREE.Vector3(wx, wy, wz).project(camera)
+    const v = new THREE.Vector3(wx, wy, wz).project(controls.object as THREE.Camera)
     if (!isFinite(v.x) || !isFinite(v.y)) return null
     return [((v.x + 1) / 2) * rect.width, ((1 - v.y) / 2) * rect.height]
   }
@@ -849,7 +866,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     const px = (sx / rect.width) * 2 - 1
     const py = -(sy / rect.height) * 2 + 1
     const rc = new THREE.Raycaster()
-    rc.setFromCamera(new THREE.Vector2(px, py), camera)
+    rc.setFromCamera(new THREE.Vector2(px, py), controls.object as THREE.Camera)
     return {
       origin: [rc.ray.origin.x, rc.ray.origin.y, rc.ray.origin.z],
       dir: [rc.ray.direction.x, rc.ray.direction.y, rc.ray.direction.z],

@@ -18,6 +18,10 @@ export type ShapeKind =
   | 'polygon' // n-sided prism
   | 'star'
   | 'heart'
+  | 'roundRoof'
+  | 'icosahedron'
+  | 'gear'
+  | 'arrow'
   | 'text'
   | 'mesh' // imported mesh; params.assetId references Doc.assets
 

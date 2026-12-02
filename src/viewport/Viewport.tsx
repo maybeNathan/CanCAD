@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { useStore } from '../model/store'
 import { useBrepStore } from '../geometry/brepStore'
+import { useShellStore } from '../geometry/shellStore'
+import { computingChipLabel } from '../geometry/shellUi'
 import { createViewportScene, type ViewName } from './scene'
 import { createSync } from './sync'
 import { createSelection } from './selection'
@@ -213,8 +215,10 @@ export default function Viewport() {
 
   // Track settings changes for the bottom-left overlay.
   const gridStep = settings.gridStep
-  // Async B-rep (fillet) builds in flight — show a spinner chip in the viewport.
+  // Async builds in flight — one merged spinner chip (shell worker + B-rep fillets).
+  const shellPending = useShellStore((s) => s.pending)
   const brepPending = useBrepStore((s) => s.pending)
+  const chipLabel = computingChipLabel(shellPending, brepPending)
 
   const handleToggleProjection = () => {
     if (!sceneApi) return
@@ -258,10 +262,11 @@ export default function Viewport() {
         Units: mm · Snap: {gridStep} mm
       </div>
 
-      {/* Bottom-left (above units): fillet-computation progress chip */}
-      {brepPending > 0 && (
+      {/* Bottom-left (above units): shell / fillet computation progress chip —
+          one merged chip for both async workers. */}
+      {chipLabel !== '' && (
         <div
-          data-bf="brep-progress"
+          data-bf="computing"
           style={{
             position: 'absolute',
             left: 12,
@@ -281,7 +286,7 @@ export default function Viewport() {
           }}
         >
           <span className="bf-spinner" aria-hidden="true" />
-          <span>Computing fillets…</span>
+          <span>{chipLabel}</span>
         </div>
       )}
 

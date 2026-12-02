@@ -7,6 +7,7 @@ import { getWasm } from './kernel'
 export { getWasm }
 import { SHAPES } from './shapes'
 import { getBrepApi, requestBrepMesh } from './brepRouting'
+import { shellManifold } from './shell'
 import { useBrepStore } from './brepStore'
 import type { Doc, DocNode, GroupNode, MeshAsset, ShapeNode, Vec3 } from '../model/types'
 
@@ -84,6 +85,7 @@ function nodeHash(node: DocNode, doc: Doc): string {
     hole: node.hole,
     hidden: node.hidden,
     fillets: node.fillets, // group-level fillets change the group's geometry
+    shell: node.shell,
     children: childHashes,
   }
   return JSON.stringify(base)
@@ -130,6 +132,15 @@ function subtreeHasFillets(node: DocNode, doc: Doc): boolean {
 }
 
 function buildLocal(node: DocNode, doc: Doc, wasm: any): any {
+  const base = buildLocalSolid(node, doc, wasm)
+  if (!node.shell || !(node.shell.thickness > 0)) return base
+  // Shell is applied after fillets, in the node's local frame (see geometry/shell.ts).
+  const shelled = shellManifold(wasm, base, node.shell)
+  if (shelled !== base) base.delete()
+  return shelled
+}
+
+function buildLocalSolid(node: DocNode, doc: Doc, wasm: any): any {
   // B-rep fillets: if this node has fillets and a B-rep API is wired in, ask
   // for the filleted mesh. When the worker result is not ready yet (or the
   // subtree is unsupported) we fall back to the normal unfilleted geometry —

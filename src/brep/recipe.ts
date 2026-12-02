@@ -25,13 +25,25 @@ const UNSUPPORTED: Record<string, string> = {
 export function brepSupport(doc: Doc, id: string): { ok: true } | { ok: false; reason: string } {
   const node = doc.nodes[id]
   if (!node) return { ok: false, reason: `node ${id} not found` }
-  return _checkSupport(doc, node)
+  return _checkSupport(doc, node, true)
 }
 
-function _checkSupport(doc: Doc, node: DocNode): { ok: true } | { ok: false; reason: string } {
+function _checkSupport(doc: Doc, node: DocNode, isRoot = false): { ok: true } | { ok: false; reason: string } {
+  // The root's own shell is applied after the B-rep mesh (evaluate.ts); a shelled CHILD is not
+  // representable in the recipe.
+  if (!isRoot && node.shell && node.shell.thickness > 0) {
+    return { ok: false, reason: `"${node.name}" is shelled — shelled parts inside a group can't be filleted yet` }
+  }
   if (node.type === 'shape') {
     const reason = _shapeSupport(node)
     if (reason) return { ok: false, reason }
+    return { ok: true }
+  }
+  for (const cid of node.children) {
+    const child = doc.nodes[cid]
+    if (!child || child.hidden) continue
+    const r = _checkSupport(doc, child)
+    if (!r.ok) return r
   }
   return { ok: true }
 }

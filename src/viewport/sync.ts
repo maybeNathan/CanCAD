@@ -28,6 +28,7 @@ function nodeHash(node: DocNode, doc: Doc): string {
     hole: node.hole,
     hidden: node.hidden,
     fillets: node.fillets,
+    shell: node.shell,
     children: childHashes,
   })
 }

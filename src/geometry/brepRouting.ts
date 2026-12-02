@@ -58,6 +58,7 @@ export function subtreeHash(doc: Doc, id: string): string {
     return JSON.stringify({
       type: 'group',
       fillets: group.fillets, // group-level fillets change the result
+      shell: group.shell,
       transform: isRoot ? undefined : group.transform,
       hole: group.hole,
       hidden: group.hidden,

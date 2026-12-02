@@ -68,6 +68,15 @@ export interface NodeBase {
   locked: boolean
   /** Edge fillets/chamfers applied (in order) to this node's geometry by the B-rep kernel. */
   fillets?: FilletFeature[]
+  /** Hollow this node's geometry into a shell of the given wall thickness (applied after fillets). */
+  shell?: ShellSpec
+}
+
+/** Shell / hollow: keep a wall of `thickness` mm inside the outer surface. `open` removes the wall on
+ *  that side (local frame) so the part becomes a cup/box instead of a closed hollow body. */
+export interface ShellSpec {
+  thickness: number
+  open: 'none' | 'top' | 'bottom'
 }
 
 export type ParamValue = number | string | boolean

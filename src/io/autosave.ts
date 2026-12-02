@@ -21,7 +21,7 @@ export interface StorageAdapter {
 // ── IndexedDB layer ────────────────────────────────────────────────────────
 
 const DB_NAME = 'boolforge'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const DESIGN_STORE = 'designs'
 const META_STORE = 'meta'
 
@@ -37,12 +37,12 @@ function openDB(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION)
     req.onupgradeneeded = () => {
       const db = req.result
-      if (!db.objectStoreNames.contains(DESIGN_STORE)) {
-        db.createObjectStore(DESIGN_STORE) // keyPath = id
-      }
-      if (!db.objectStoreNames.contains(META_STORE)) {
-        db.createObjectStore(META_STORE) // keyPath = key
-      }
+      // v1 stores were created without a keyPath (put() failed with DataError).
+      // Bump to v2: drop and recreate with explicit keyPaths so put(value) works.
+      if (db.objectStoreNames.contains(DESIGN_STORE)) db.deleteObjectStore(DESIGN_STORE)
+      if (db.objectStoreNames.contains(META_STORE)) db.deleteObjectStore(META_STORE)
+      db.createObjectStore(DESIGN_STORE, { keyPath: 'id' })
+      db.createObjectStore(META_STORE, { keyPath: 'key' })
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'))

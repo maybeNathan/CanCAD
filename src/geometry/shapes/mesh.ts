@@ -1,5 +1,6 @@
 import type { ShapeDef, ParamValue, MeshAsset, Vec3 } from '../../model/types'
 import { fitToSize, applyMirror } from '../kernel'
+import { repairToManifold } from '../meshRepair'
 
 // Imported mesh: build a manifold-3d Mesh from the asset's raw positions and
 // triangles, weld with merge(), then construct a Manifold. Non-manifold input
@@ -12,30 +13,16 @@ export const def: ShapeDef = {
   defaultColor: '#9a8fd8',
   params: [{ key: 'assetId', label: 'Asset', type: 'string', default: '' }],
   build(wasm: any, size: [number, number, number], params: Record<string, ParamValue>, ctx: { assets: Record<string, MeshAsset> }) {
-    const { Manifold, Mesh } = wasm
+    const { Manifold } = wasm
     const assetId = typeof params?.assetId === 'string' ? params.assetId : ''
     const asset = ctx?.assets?.[assetId]
     if (!asset || asset.positions.length < 3) {
       // No asset: return a unit cube placeholder so the node still renders.
       return applyMirror(fitToSize(Manifold.cube(size, true).translate([0, 0, size[2] / 2]), size), params)
     }
-    const mesh = new Mesh({
-      numProp: 3,
-      vertProperties: Float32Array.from(asset.positions),
-      triVerts: Uint32Array.from(asset.indices),
-    })
-    mesh.merge()
-    let m: any
-    try {
-      m = new Manifold(mesh)
-    } catch (err) {
-      console.warn('mesh: non-manifold input, falling back to hull:', err)
-      const points: Vec3[] = []
-      for (let i = 0; i < asset.positions.length; i += 3) {
-        points.push([asset.positions[i], asset.positions[i + 1], asset.positions[i + 2]])
-      }
-      m = Manifold.hull(points)
-    }
+    // Broken STLs get repaired (weld → voxel remesh) instead of collapsing to a convex hull.
+    const { manifold: m, report } = repairToManifold(wasm, asset, assetId)
+    if (report.repaired) console.warn(`mesh: asset "${assetId}" was not watertight — repaired via ${report.method}`)
     return applyMirror(fitToSize(m, size), params)
   },
 }

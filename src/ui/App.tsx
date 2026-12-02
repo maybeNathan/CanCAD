@@ -17,6 +17,7 @@ import { ShortcutHelp } from './ShortcutHelp'
 import { Dashboard } from './Dashboard'
 import { loadDesign, setLastOpened } from '../io/autosave'
 import { newDesignId, setCurrentDesignId } from '../io/designId'
+import { worldBBox } from '../geometry/evaluate'
 
 // Expose for automated testing (harmless in all builds).
 // placeNewShape is bound to the live viewport scene here; Viewport registers
@@ -29,6 +30,11 @@ setBrepApi(createBrepApi())
   store: useStore,
   getState,
   getWasm,
+  // World-space bounding box of a node (for e2e assertions on placement).
+  worldBBox: (id: string) => {
+    const s = getState()
+    return worldBBox(s.doc, id)
+  },
   // Inject a fake / real B-rep implementation (tests / e2e).
   setBrepApi,
   // Bound lazily by Viewport on mount (scene not available at module load).

@@ -131,7 +131,7 @@ export default function Outliner() {
               className="bf-shell-badge"
               title={`Shell: ${node.shell.thickness} mm wall, open ${node.shell.open}`}
             >
-              ⌷ {node.shell.thickness} mm
+              shell {node.shell.thickness} mm
             </span>
           )}
           <button

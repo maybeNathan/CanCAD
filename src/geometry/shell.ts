@@ -87,6 +87,10 @@ export function shellCavity(wasm: any, m: any, spec: ShellSpec): any | null {
   for (let i = 0; i < dist.length; i++) if (dist[i] > maxD) maxD = dist[i]
   if (maxD <= t + h * 0.25) return null // wall too thick: no cavity
 
+  // The EDT is quantized to voxel centers, which makes curved cavity walls lumpy. A binomial
+  // [1 2 1]/4 smoothing preserves linear fields (flat walls stay exact) and removes the lumps.
+  smoothField(dist, grid, 2)
+
   const sdf = (p: number[]) => sampleTrilinear(dist, grid, p[0], p[1], p[2]) - t
   const bounds = {
     min: [origin[0], origin[1], origin[2]],
@@ -237,4 +241,23 @@ function sampleTrilinear(d: Float32Array, grid: ShellGrid, x: number, y: number,
   const c01 = c(sxy) * (1 - fx) + c(sxy + 1) * fx
   const c11 = c(sxy + nx) * (1 - fx) + c(sxy + nx + 1) * fx
   return (c00 * (1 - fy) + c10 * fy) * (1 - fz) + (c01 * (1 - fy) + c11 * fy) * fz
+}
+
+/** In-place separable binomial smoothing ([1 2 1]/4 per axis, `passes` times). Values are clamped
+ *  to 1e6 first so far-away INF regions don't poison neighbours. */
+function smoothField(d: Float32Array, grid: ShellGrid, passes: number) {
+  const { nx, ny, nz } = grid
+  const sxy = nx * ny
+  for (let i = 0; i < d.length; i++) if (d[i] > 1e6) d[i] = 1e6
+  const nmax = Math.max(nx, ny, nz)
+  const line = new Float32Array(nmax)
+  const run = (n: number, start: number, step: number) => {
+    for (let q = 0; q < n; q++) line[q] = d[start + q * step]
+    for (let q = 1; q < n - 1; q++) d[start + q * step] = 0.25 * line[q - 1] + 0.5 * line[q] + 0.25 * line[q + 1]
+  }
+  for (let p = 0; p < passes; p++) {
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) run(nx, j * nx + k * sxy, 1)
+    for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) run(ny, i + k * sxy, nx)
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) run(nz, i + j * nx, sxy)
+  }
 }

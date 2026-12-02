@@ -8,6 +8,7 @@ import { meshFromManifold, exportSTLBinary, exportSTLAscii } from './stl'
 import { exportOBJ, exportOBJWithMTL } from './obj'
 import { export3MF, export3MFColored } from './threemf'
 import { flushBrep, getBrepApi } from '../geometry/brepRouting'
+import { flushShells, shellsPending } from '../geometry/shellRouting'
 import type { Doc, DocNode, GroupNode, ShapeNode } from '../model/types'
 
 export type ExportFormat = 'stl' | 'stl-ascii' | 'obj' | '3mf' | '3mf-color' | 'obj-mtl-zip' | 'step'
@@ -32,9 +33,9 @@ export async function exportDoc(
     ids && ids.length === 1 && doc.nodes[ids[0]] ? doc.nodes[ids[0]].name : null
   const baseName = sanitizeFilename((singleName ?? doc.name) || 'untitled')
 
-  // Await any in-flight B-rep fillet meshes so the exported geometry matches
-  // what the user sees (no-op for docs without fillets).
-  await flushBrep(doc)
+  // Await in-flight B-rep fillets and shell jobs so the exported geometry matches what the user
+  // sees (and is never the solid placeholder of a part that's still being shelled).
+  await settleAsyncGeometry(doc)
 
   if (format === 'step') {
     const api = getBrepApi()
@@ -164,13 +165,34 @@ export function buildZip(files: Array<{ name: string; data: Uint8Array }>): Uint
 }
 export { crc32 }
 
+/** Wait for fillets (OpenCascade worker) and shells (shell worker). Evaluating the visible parts
+ *  issues any shell jobs that haven't started; repeat until nothing is pending (a shell may only
+ *  start once the fillet mesh under it has landed). */
+export async function settleAsyncGeometry(doc: Doc): Promise<void> {
+  await flushBrep(doc)
+  for (let round = 0; round < 4; round++) {
+    for (const id of doc.rootOrder) {
+      const n = doc.nodes[id]
+      if (!n || n.hidden) continue
+      try {
+        evaluateWorld(doc, id).delete()
+      } catch {
+        // evaluation errors surface again in the real export pass
+      }
+    }
+    if (!shellsPending()) return
+    await flushShells()
+    await flushBrep(doc)
+  }
+}
+
 export async function exportPartsZip(
   doc: Doc,
   format: 'stl' | 'stl-ascii' = 'stl',
   ids?: string[],
 ): Promise<ExportResult> {
-  // Ensure B-rep fillet meshes are ready before evaluating part geometry.
-  await flushBrep(doc)
+  // Ensure B-rep fillet meshes and shells are ready before evaluating part geometry.
+  await settleAsyncGeometry(doc)
 
   // `ids` filters which top-level parts are zipped (default: all visible).
   const parts = collectParts(doc, ids)

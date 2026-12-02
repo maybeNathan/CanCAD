@@ -7,7 +7,8 @@ import { getWasm } from './kernel'
 export { getWasm }
 import { SHAPES } from './shapes'
 import { getBrepApi, requestBrepMesh } from './brepRouting'
-import { shellManifold } from './shell'
+import { shellLocal } from './shellRouting'
+import { useShellStore } from './shellStore'
 import { useBrepStore } from './brepStore'
 import type { Doc, DocNode, GroupNode, MeshAsset, ShapeNode, Vec3 } from '../model/types'
 
@@ -97,9 +98,9 @@ export function evaluateLocal(doc: Doc, id: string): any {
   // Filleted nodes depend on the async B-rep result: fold the global version
   // counter into the hash so the cache refreshes exactly when a fillet mesh
   // resolves. Unfilleted nodes keep the plain content hash (zero change).
-  const hash = subtreeHasFillets(node, doc)
-    ? `${nodeHashStr}|brep:${useBrepStore.getState().version}`
-    : nodeHashStr
+  // Shelled subtrees likewise depend on the async shell worker (useShellStore.version).
+  let hash = subtreeHasFillets(node, doc) ? `${nodeHashStr}|brep:${useBrepStore.getState().version}` : nodeHashStr
+  if (subtreeHasShell(node, doc)) hash += `|shell:${useShellStore.getState().version}`
   const entry = cache.get(id)
   if (entry && entry.hash === hash) return entry.manifold
 
@@ -123,11 +124,20 @@ function subtreeHasFillets(node: DocNode, doc: Doc): boolean {
   return node.type === 'group' && node.children.some((c) => !!doc.nodes[c] && subtreeHasFillets(doc.nodes[c], doc))
 }
 
+export function subtreeHasShell(node: DocNode, doc: Doc): boolean {
+  if (node.shell && node.shell.thickness > 0) return true
+  return node.type === 'group' && node.children.some((c) => !!doc.nodes[c] && subtreeHasShell(doc.nodes[c], doc))
+}
+
 function buildLocal(node: DocNode, doc: Doc, wasm: any): any {
   const base = buildLocalSolid(node, doc, wasm)
   if (!node.shell || !(node.shell.thickness > 0)) return base
-  // Shell is applied after fillets, in the node's local frame (see geometry/shell.ts).
-  const shelled = shellManifold(wasm, base, node.shell)
+  // Shell is applied after fillets, in the node's local frame (geometry/shell.ts), in the shell
+  // worker when one is installed (placeholder = the solid until it lands; see shellRouting.ts).
+  // The key identifies the base geometry: local content hash (+ B-rep version when filleted).
+  let key = nodeHash(node, doc)
+  if (subtreeHasFillets(node, doc)) key += `|brep:${useBrepStore.getState().version}`
+  const shelled = shellLocal(wasm, key, node.id, base, node.shell)
   if (shelled !== base) base.delete()
   return shelled
 }

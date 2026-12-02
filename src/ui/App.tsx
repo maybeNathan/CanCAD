@@ -1,4 +1,5 @@
 // BoolForge app shell — Toolbar / Outliner / Viewport / ShapeLibrary+Inspector.
+import { setShellRunner, createWorkerShellRunner } from '../geometry/shellRouting'
 import React, { useCallback, useEffect, useState } from 'react'
 import { useStore, getState } from '../model/store'
 import type { ShapeKind } from '../model/types'
@@ -25,6 +26,8 @@ import { worldBBox } from '../geometry/evaluate'
 // Real edge fillets: OpenCascade in a lazily-started worker (nothing loads until a node has fillets
 // or the user opens the edge picker).
 setBrepApi(createBrepApi())
+// Shell (hollow) runs in its own worker; the viewport shows the solid until it lands.
+setShellRunner(createWorkerShellRunner())
 
 ;(window as any).__bf = {
   store: useStore,

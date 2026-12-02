@@ -7,7 +7,8 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial'
 import { useStore } from '../model/store'
-import { evaluateWorld, worldBBox } from '../geometry/evaluate'
+import { evaluateWorld, worldBBox, subtreeHasShell } from '../geometry/evaluate'
+import { useShellStore } from '../geometry/shellStore'
 import { useBrepStore } from '../geometry/brepStore'
 import { toBufferGeometry } from '../geometry/kernel'
 import { THEME, type ViewportScene } from './scene'
@@ -221,7 +222,8 @@ export function createSync(scene: ViewportScene): ViewportSync {
 
       // Subtrees with fillets also depend on the async B-rep result (version bumps when it lands).
       const baseHash = nodeHash(node, doc)
-      const hash = subtreeHasFillets(node, doc) ? `${baseHash}|brep:${useBrepStore.getState().version}` : baseHash
+      let hash = subtreeHasFillets(node, doc) ? `${baseHash}|brep:${useBrepStore.getState().version}` : baseHash
+      if (subtreeHasShell(node, doc)) hash += `|shell:${useShellStore.getState().version}`
       const existing = entries.get(id)
       const isSelected = selected.has(id)
       const hasOutline = existing?.selEdges != null
@@ -305,6 +307,10 @@ export function createSync(scene: ViewportScene): ViewportSync {
   const unsubBrep = useBrepStore.subscribe((state, prev) => {
     if (state.version !== prev.version) sync()
   })
+  // Shell worker results likewise.
+  const unsubShell = useShellStore.subscribe((state, prev) => {
+    if (state.version !== prev.version) sync()
+  })
   sync()
 
   const dispose = (): void => {
@@ -312,6 +318,7 @@ export function createSync(scene: ViewportScene): ViewportSync {
     disposed = true
     unsub()
     unsubBrep()
+    unsubShell()
     for (const entry of entries.values()) disposeEntry(entry)
     entries.clear()
     if (selectionBoxLines) {

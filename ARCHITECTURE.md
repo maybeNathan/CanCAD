@@ -151,12 +151,18 @@ curved ones ≈ +h/4. Timing: 0.2–2 s for 2k–22k-tri STLs, 0.34 s for a 390k
 `open` marks everything beyond that face as inside so the cavity breaks through (cup / tray).
 A shelled CHILD inside a filleted group is rejected by brepSupport (the recipe can't express it).
 The local-geometry cache ignores the node's own transform/name/color, so dragging never re-shells.
+**Async:** in the browser the shell runs in `shellWorker.ts` via `shellRouting.ts` (placeholder-then-swap like B-rep:
+the solid shows until the job lands; jobs deduped by the node's local content hash, LRU 24 results, failed keys are
+not retried until the part changes). `useShellStore` {version, pending, errors} drives the "Computing shell…" chip;
+evaluate/sync fold `shell:version` into hashes of shelled subtrees. Export calls `settleAsyncGeometry(doc)` (fillets
++ shells) first. Without a runner (node/tests) shelling is synchronous. STEP export ignores shells (UI warns).
 
 ## STL / mesh import (src/geometry/meshRepair.ts)
 
 `repairToManifold`: as-is → tolerant weld (1e-4 × diagonal) + drop degenerate/duplicate/back-to-back
 triangles → voxel remesh (3-axis parity majority vote, smoothed occupancy, levelSet). Overlapping bodies
-are unioned (≤ 150k tris, ≤ 400 parts). `lastRepairReport(assetId)` says which path ran.
+are unioned (≤ 150k tris, ≤ 400 parts). `lastRepairReport(assetId)` says which path ran; the importer shows a
+warning toast for repaired parts.
 Import: drag-drop or picker, multiple files, STL/OBJ/3MF/SVG, placed side by side; parts < 8 mm get a
 "Scale ×25.4 (was inches)" toast. Autosave is IndexedDB (large STLs fit; localStorage migrated).
 

@@ -132,7 +132,7 @@ describe('export3MFColored', () => {
     expect(objectMatches!.length).toBe(2)
 
     // Should have 2 base materials with correct displaycolors.
-    const baseMatches = xml.match(/<base name="mat\d+" displaycolor="#[0-9a-fA-F]{8}"/g)
+    const baseMatches = xml.match(/<base name="[^"]+" displaycolor="#[0-9a-fA-F]{8}"/g)
     expect(baseMatches).not.toBeNull()
     expect(baseMatches!.length).toBe(2)
 
@@ -145,9 +145,13 @@ describe('export3MFColored', () => {
     expect(colors).toContain('18b69eff')
 
     // Should have 2 build items.
-    const itemMatches = xml.match(/<item objectId="\d+"/g)
+    const itemMatches = xml.match(/<item objectid="\d+"/g)
     expect(itemMatches).not.toBeNull()
     expect(itemMatches!.length).toBe(2)
+
+    // Objects reference the basematerials group (id 1) by pid; ids are unique and ≥ 1.
+    expect(xml).toContain('<basematerials id="1">')
+    expect(xml.match(/<object id="(\d+)"[^>]*pid="1"/g)!.length).toBe(2)
 
     // Unit must be millimeter.
     expect(xml).toContain('unit="millimeter"')

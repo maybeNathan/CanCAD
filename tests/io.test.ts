@@ -261,8 +261,8 @@ describe('3MF export', () => {
 
     const data = export3MF(mesh, 'box3mf')
     const text = new TextDecoder().decode(data)
-    expect(text).toContain('<object id="0"')
-    expect(text).toContain('<item objectId="0"/>')
+    expect(text).toContain('<object id="1"')
+    expect(text).toContain('<item objectid="1"/>')
   })
 })
 

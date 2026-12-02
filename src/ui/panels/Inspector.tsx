@@ -8,6 +8,7 @@ import { worldBBox } from '../../geometry/evaluate'
 import { rotateAboutCenter } from '../../viewport/pivot'
 import { getBrepApi, retryBrepMesh } from '../../geometry/brepRouting'
 import { useBrepStore } from '../../geometry/brepStore'
+import { useShellStore } from '../../geometry/shellStore'
 import { newId } from '../../model/ids'
 import type { EdgeRef, ShapeNode, GroupNode, Doc, ParamValue, FilletFeature, FilletEdges, ShellSpec } from '../../model/types'
 import './panels.css'
@@ -597,6 +598,8 @@ function ShellSection({ node, ids }: { node: { id: string; hole?: boolean }; ids
   const isHole = !!node.hole
   const thickness = shell?.thickness ?? 2
   const open = shell?.open ?? 'none'
+  const shellPending = useShellStore((s) => s.pending)
+  const shellError = useShellStore((s) => s.errors[node.id])
 
   const apply = useCallback((patch: Partial<ShellSpec> | null) => {
     if (patch === null) {
@@ -622,7 +625,7 @@ function ShellSection({ node, ids }: { node: { id: string; hole?: boolean }; ids
     <div className="bf-section" data-bf="shell">
       <div className="bf-section-header">SHELL</div>
 
-      {/* Hollow toggle */}
+      {/* Hollow toggle (+ "Computing…" while this node's shell job is pending) */}
       <div className="bf-field">
         <span className="bf-field-label">Hollow</span>
         <input
@@ -634,6 +637,12 @@ function ShellSection({ node, ids }: { node: { id: string; hole?: boolean }; ids
             else apply(null)
           }}
         />
+        {shellPending > 0 && hollow && (
+          <span className="bf-fillet-progress" data-bf="shell-computing" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, marginLeft: 'auto', fontSize: 11, color: '#4a5568' }}>
+            <span className="bf-spinner" style={{ width: 10, height: 10 }} aria-hidden="true" />
+            Computing…
+          </span>
+        )}
       </div>
 
       {hollow && (
@@ -680,6 +689,13 @@ function ShellSection({ node, ids }: { node: { id: string; hole?: boolean }; ids
             </div>
           </div>
         </>
+      )}
+
+      {/* Shell computation error for this node (from the shell worker) */}
+      {shellError && (
+        <div data-bf="shell-error" style={{ fontSize: 11, color: '#e5484d', padding: '2px 0 4px' }}>
+          {shellError}
+        </div>
       )}
     </div>
   )

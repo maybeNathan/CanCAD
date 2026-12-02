@@ -12,6 +12,10 @@ import { parseOBJ } from '../../io/obj'
 import { parse3MF } from '../../io/threemf'
 import { importSVGAsShape } from '../../io/svg'
 import { getWasm, fitToSize } from '../../geometry/kernel'
+import { evaluateLocal } from '../../geometry/evaluate'
+import { lastRepairReport } from '../../geometry/meshRepair'
+import { docHasShell } from '../../geometry/shellUi'
+import { repairToastMessage, repairBatchMessage, STEP_SHELL_WARNING } from './toastHelpers'
 import { useToastStore } from './ToastStore'
 import type { Doc, Vec3 } from '../../model/types'
 import './panels.css'
@@ -258,18 +262,21 @@ export default function Toolbar() {
   }, [applyMerged])
 
   // Import a batch of files (file picker or drag-drop). Places each side by
-  // side on the workplane (z=0, no overlap), selects the last import, and
-  // shows an inch-fix toast for parts smaller than 8 mm.
+  // side on the workplane (z=0, no overlap), selects the last import, shows an
+  // inch-fix toast for parts smaller than 8 mm, and a warning toast for broken
+  // meshes that had to be repaired (welded / rebuilt).
   const importFiles = useCallback(async (files: File[]) => {
     const list = files.filter((f) => /\.(stl|obj|3mf|svg)$/i.test(f.name))
     if (list.length === 0) return
     const allIds: string[] = []
+    const meshIds: string[] = []
     let anySmall = false
     for (const file of list) {
       try {
         const res = await importOne(file)
         if (res) {
           allIds.push(res.id)
+          meshIds.push(res.id)
           if (res.smallInches) anySmall = true
         }
       } catch (e) {
@@ -277,6 +284,30 @@ export default function Toolbar() {
       }
     }
     if (allIds.length > 0) select(allIds)
+
+    // Force-evaluate every imported mesh node (builds its manifold and records
+    // the repair report), then toast the ones that needed repair — one toast
+    // per batch, up to 3 names.
+    if (meshIds.length > 0) {
+      const cur = useStore.getState()
+      const repairedNames: string[] = []
+      for (const id of meshIds) {
+        const node = cur.doc.nodes[id]
+        if (!node || node.type !== 'shape' || node.kind !== 'mesh') continue
+        const assetId = node.params.assetId as string | undefined
+        if (!assetId) continue
+        try {
+          evaluateLocal(cur.doc, id)
+        } catch {
+          // Geometry build failed for other reasons; skip the repair toast.
+          continue
+        }
+        const report = lastRepairReport(assetId)
+        if (report?.repaired) repairedNames.push(repairToastMessage(node.name, report.method))
+      }
+      if (repairedNames.length > 0) addToast(repairBatchMessage(repairedNames), 'error')
+    }
+
     if (anySmall && allIds.length > 0) {
       addToast(
         'Looks like inches (< 8 mm). Scale up?',
@@ -355,6 +386,15 @@ export default function Toolbar() {
       return n && n.fillets && n.fillets.length > 0
     })
     if (hasFillets) addToast('Computing fillets…', 'info')
+    // STEP writes parts as solid B-rep bodies — shells are ignored. Warn (without
+    // blocking) when any exported node or its descendants carry a shell.
+    if (format === 'step') {
+      const ids = exportIds ?? doc.rootOrder.filter((rid) => {
+        const n = doc.nodes[rid]
+        return n && !n.hidden && !n.hole
+      })
+      if (docHasShell(doc, ids)) addToast(STEP_SHELL_WARNING, 'info')
+    }
     try {
       const ids = exportIds
       const result = await exportDoc(doc, format, ids)

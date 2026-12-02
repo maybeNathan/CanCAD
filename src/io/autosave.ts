@@ -1,6 +1,9 @@
-// BoolForge — localStorage-based autosave for designs.
-// Works with any storage object implementing getItem/setItem/removeItem.
-// Default: globalThis.localStorage when present.
+// BoolForge — IndexedDB-based autosave for designs.
+// Large designs (multi-MB meshes) exceed localStorage's ~5 MB quota, so the
+// serialized doc lives in an IndexedDB object store (no hard quota issues).
+// On first load, existing localStorage designs are migrated into IndexedDB.
+// The API shape is preserved from the old localStorage implementation, but
+// every function is now async. Callers should await them.
 
 import type { Doc, DocNode } from '../model/types'
 import { serializeDoc, parseDoc } from './project'
@@ -9,93 +12,260 @@ export interface StorageAdapter {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
   removeItem(key: string): void
+  /** Number of stored keys (localStorage-like). */
+  readonly length?: number
+  /** The key at position `i` (localStorage-like). */
+  key?: (i: number) => string | null
 }
+
+// ── IndexedDB layer ────────────────────────────────────────────────────────
+
+const DB_NAME = 'boolforge'
+const DB_VERSION = 1
+const DESIGN_STORE = 'designs'
+const META_STORE = 'meta'
+
+let dbPromise: Promise<IDBDatabase> | null = null
+
+function openDB(): Promise<IDBDatabase> {
+  if (dbPromise) return dbPromise
+  dbPromise = new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB is not available'))
+      return
+    }
+    const req = indexedDB.open(DB_NAME, DB_VERSION)
+    req.onupgradeneeded = () => {
+      const db = req.result
+      if (!db.objectStoreNames.contains(DESIGN_STORE)) {
+        db.createObjectStore(DESIGN_STORE) // keyPath = id
+      }
+      if (!db.objectStoreNames.contains(META_STORE)) {
+        db.createObjectStore(META_STORE) // keyPath = key
+      }
+    }
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'))
+  })
+  return dbPromise
+}
+
+function tx<T>(
+  db: IDBDatabase,
+  storeName: string,
+  mode: IDBTransactionMode,
+  fn: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(storeName, mode)
+    const req = fn(t.objectStore(storeName))
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB operation failed'))
+  })
+}
+
+// ── localStorage migration ─────────────────────────────────────────────────
 
 const INDEX_KEY = 'boolforge:index'
 const DESIGN_KEY_PREFIX = 'boolforge:design:'
 const THUMB_KEY_PREFIX = 'boolforge:thumb:'
 
-function designKey(id: string): string {
-  return `${DESIGN_KEY_PREFIX}${id}`
+function ls(): StorageAdapter | null {
+  try {
+    return globalThis.localStorage ?? null
+  } catch {
+    return null
+  }
+}
+
+let migrated = false
+let migrating: Promise<void> | null = null
+
+/**
+ * Move any old localStorage designs/thumbnails into IndexedDB. Runs once per
+ * page load, lazily, on the first storage operation. Safe to call repeatedly.
+ */
+export function migrateLocalStorage(): Promise<void> {
+  if (migrated) return Promise.resolve()
+  if (migrating) return migrating
+  migrating = (async () => {
+    const store = ls()
+    if (!store) { migrated = true; return }
+    try {
+      const db = await openDB()
+      // Index → meta
+      const indexRaw = store.getItem(INDEX_KEY)
+      if (indexRaw) {
+        await tx(db, META_STORE, 'readwrite', (s) => s.put({ key: INDEX_KEY, value: indexRaw }))
+      }
+      // Designs
+      const designIds: string[] = []
+      try {
+        const parsed = indexRaw ? JSON.parse(indexRaw) : []
+        for (const e of parsed) if (e && typeof e.id === 'string') designIds.push(e.id)
+      } catch { /* corrupt index — scan prefix below */ }
+      for (const id of designIds) {
+        const raw = store.getItem(`${DESIGN_KEY_PREFIX}${id}`)
+        if (raw != null) {
+          await tx(db, DESIGN_STORE, 'readwrite', (s) => s.put({ id, value: raw }))
+          store.removeItem(`${DESIGN_KEY_PREFIX}${id}`)
+        }
+      }
+      // Thumbnails + last-opened
+      for (const id of designIds) {
+        const thumb = store.getItem(`${THUMB_KEY_PREFIX}${id}`)
+        if (thumb != null) {
+          await tx(db, META_STORE, 'readwrite', (s) => s.put({ key: `${THUMB_KEY_PREFIX}${id}`, value: thumb }))
+          store.removeItem(`${THUMB_KEY_PREFIX}${id}`)
+        }
+      }
+      const last = store.getItem('boolforge:last-opened')
+      if (last != null) {
+        await tx(db, META_STORE, 'readwrite', (s) => s.put({ key: 'boolforge:last-opened', value: last }))
+        store.removeItem('boolforge:last-opened')
+      }
+      if (indexRaw) store.removeItem(INDEX_KEY)
+      // Clean up any design blobs not in the (possibly corrupt) index.
+      try {
+        const len = store.length
+        const keyFn = store.key
+        if (typeof len === 'number' && typeof keyFn === 'function') {
+          for (let i = len - 1; i >= 0; i--) {
+            const k = keyFn.call(store, i)
+            if (k && k.startsWith(DESIGN_KEY_PREFIX)) store.removeItem(k)
+          }
+        }
+      } catch { /* best effort */ }
+    } catch {
+      // IndexedDB unavailable — leave localStorage data alone.
+      return
+    }
+    migrated = true
+  })()
+  return migrating
+}
+
+// ── public API (async, same names as before) ───────────────────────────────
+
+interface IndexEntry { id: string; name: string; updatedAt: string }
+
+// Resolve the adapter to use: an explicit injection (tests) takes priority,
+// then the browser's global localStorage, then IndexedDB (adapter = null).
+function resolveStore(storage?: StorageAdapter): StorageAdapter | null {
+  return storage ?? ls()
+}
+
+async function readIndex(storage?: StorageAdapter): Promise<IndexEntry[]> {
+  await migrateLocalStorage()
+  const store = resolveStore(storage)
+  if (store) {
+    const raw = store.getItem(INDEX_KEY)
+    if (raw) {
+      try { return JSON.parse(raw) } catch { return [] }
+    }
+    return []
+  }
+  const db = await openDB()
+  const rec = await tx<{ key: string; value: string } | undefined>(
+    db, META_STORE, 'readonly', (s) => s.get(INDEX_KEY),
+  )
+  if (!rec) return []
+  try { return JSON.parse(rec.value) } catch { return [] }
+}
+
+async function writeIndex(index: IndexEntry[], storage?: StorageAdapter): Promise<void> {
+  await migrateLocalStorage()
+  const store = resolveStore(storage)
+  if (store) {
+    store.setItem(INDEX_KEY, JSON.stringify(index))
+    return
+  }
+  const db = await openDB()
+  await tx(db, META_STORE, 'readwrite', (s) => s.put({ key: INDEX_KEY, value: JSON.stringify(index) }))
 }
 
 /**
  * List all saved designs. Returns [{ id, name, updatedAt }].
  */
-export function listDesigns(storage?: StorageAdapter): Array<{
-  id: string
-  name: string
-  updatedAt: string
-}> {
-  const store = storage ?? getGlobalStorage()
-  const indexRaw = store.getItem(INDEX_KEY)
-  if (!indexRaw) return []
-
-  let index: Array<{ id: string; name: string; updatedAt: string }>
-  try {
-    index = JSON.parse(indexRaw)
-  } catch {
-    return []
+export async function listDesigns(storage?: StorageAdapter): Promise<IndexEntry[]> {
+  await migrateLocalStorage()
+  const index = await readIndex(storage)
+  // Filter to designs that actually exist (guards against stale index).
+  const result: IndexEntry[] = []
+  for (const entry of index) {
+    const exists = await designExists(entry.id, storage)
+    if (exists) result.push(entry)
   }
+  return result
+}
 
-  return index
+async function designExists(id: string, storage?: StorageAdapter): Promise<boolean> {
+  await migrateLocalStorage()
+  const store = resolveStore(storage)
+  if (store) return store.getItem(`${DESIGN_KEY_PREFIX}${id}`) != null
+  const db = await openDB()
+  const rec = await tx<{ id: string; value: string } | undefined>(
+    db, DESIGN_STORE, 'readonly', (s) => s.get(id),
+  )
+  return rec != null
 }
 
 /**
- * Save a design. Stores the doc under 'boolforge:design:<id>' and updates
- * the index. Catches QuotaExceededError and throws a friendly message.
+ * Save a design. Stores the serialized doc in IndexedDB (or the injected
+ * adapter) and updates the index. Throws a friendly error on failure — the
+ * caller shows a toast; the in-memory doc is never lost.
  */
-export function saveDesign(
+export async function saveDesign(
   id: string,
   doc: Doc,
   storage?: StorageAdapter,
-): void {
-  const store = storage ?? getGlobalStorage()
+): Promise<void> {
   const serialized = serializeDoc(doc)
+  await migrateLocalStorage()
+
+  const index = await readIndex(storage)
+  const idx = index.findIndex((e) => e.id === id)
+  if (idx >= 0) index.splice(idx, 1)
+  index.push({ id, name: doc.name, updatedAt: new Date().toISOString() })
 
   try {
-    // Update index
-    const indexRaw = store.getItem(INDEX_KEY)
-    let index: Array<{ id: string; name: string; updatedAt: string }> = []
-    if (indexRaw) {
-      try {
-        index = JSON.parse(indexRaw)
-      } catch {
-        index = []
-      }
+    if (storage) {
+      storage.setItem(`${DESIGN_KEY_PREFIX}${id}`, serialized)
+      storage.setItem(INDEX_KEY, JSON.stringify(index))
+    } else {
+      const db = await openDB()
+      // Write the design first, then the index, so a partial failure never
+      // leaves an index entry pointing at nothing.
+      await tx(db, DESIGN_STORE, 'readwrite', (s) => s.put({ id, value: serialized }))
+      await writeIndex(index, storage)
     }
-
-    // Remove existing entry for this id, then add updated one.
-    index = index.filter((e) => e.id !== id)
-    index.push({
-      id,
-      name: doc.name,
-      updatedAt: new Date().toISOString(),
-    })
-
-    store.setItem(INDEX_KEY, JSON.stringify(index))
-    store.setItem(designKey(id), serialized)
   } catch (err) {
     if (err instanceof DOMException && err.name === 'QuotaExceededError') {
-      throw new Error(
-        'Storage full — export your design to a file',
-      )
+      throw new Error('Storage full — export your design to a file')
     }
-    throw err
+    throw new Error('Could not save design — storage is unavailable')
   }
 }
 
 /**
  * Load a design by id. Returns null if not found.
  */
-export function loadDesign(
+export async function loadDesign(
   id: string,
   storage?: StorageAdapter,
-): Doc | null {
-  const store = storage ?? getGlobalStorage()
-  const raw = store.getItem(designKey(id))
+): Promise<Doc | null> {
+  await migrateLocalStorage()
+  let raw: string | null = null
+  if (storage) {
+    raw = storage.getItem(`${DESIGN_KEY_PREFIX}${id}`)
+  } else {
+    const db = await openDB()
+    const rec = await tx<{ id: string; value: string } | undefined>(
+      db, DESIGN_STORE, 'readonly', (s) => s.get(id),
+    )
+    raw = rec?.value ?? null
+  }
   if (!raw) return null
-
   try {
     return parseDoc(raw)
   } catch {
@@ -106,104 +276,117 @@ export function loadDesign(
 /**
  * Delete a design by id.
  */
-export function deleteDesign(
+export async function deleteDesign(
   id: string,
   storage?: StorageAdapter,
-): void {
-  const store = storage ?? getGlobalStorage()
-  store.removeItem(designKey(id))
-
-  // Update index
-  const indexRaw = store.getItem(INDEX_KEY)
-  if (indexRaw) {
-    try {
-      const index = JSON.parse(indexRaw)
-      const filtered = index.filter((e: { id: string }) => e.id !== id)
-      store.setItem(INDEX_KEY, JSON.stringify(filtered))
-    } catch {
-      store.removeItem(INDEX_KEY)
-    }
+): Promise<void> {
+  await migrateLocalStorage()
+  if (storage) {
+    storage.removeItem(`${DESIGN_KEY_PREFIX}${id}`)
+  } else {
+    const db = await openDB()
+    await tx(db, DESIGN_STORE, 'readwrite', (s) => s.delete(id))
   }
+
+  const index = await readIndex(storage)
+  const filtered = index.filter((e) => e.id !== id)
+  await writeIndex(filtered, storage)
 }
 
 /**
  * Get the last opened design id.
  */
-export function lastOpened(storage?: StorageAdapter): string | null {
-  const store = storage ?? getGlobalStorage()
-  return store.getItem('boolforge:last-opened')
+export async function lastOpened(storage?: StorageAdapter): Promise<string | null> {
+  await migrateLocalStorage()
+  const store = resolveStore(storage)
+  if (store) return store.getItem('boolforge:last-opened')
+  const db = await openDB()
+  const rec = await tx<{ key: string; value: string } | undefined>(
+    db, META_STORE, 'readonly', (s) => s.get('boolforge:last-opened'),
+  )
+  return rec?.value ?? null
 }
 
 /**
  * Set the last opened design id.
  */
-export function setLastOpened(
+export async function setLastOpened(
   id: string,
   storage?: StorageAdapter,
-): void {
-  const store = storage ?? getGlobalStorage()
-  store.setItem('boolforge:last-opened', id)
+): Promise<void> {
+  await migrateLocalStorage()
+  const store = resolveStore(storage)
+  if (store) {
+    store.setItem('boolforge:last-opened', id)
+    return
+  }
+  const db = await openDB()
+  await tx(db, META_STORE, 'readwrite', (s) => s.put({ key: 'boolforge:last-opened', value: id }))
 }
 
 /**
  * Save a thumbnail data URL for a design.
  */
-export function saveThumbnail(
+export async function saveThumbnail(
   id: string,
   dataUrl: string,
   storage?: StorageAdapter,
-): void {
-  const store = storage ?? getGlobalStorage()
-  store.setItem(`${THUMB_KEY_PREFIX}${id}`, dataUrl)
+): Promise<void> {
+  await migrateLocalStorage()
+  const store = resolveStore(storage)
+  const key = `${THUMB_KEY_PREFIX}${id}`
+  if (store) {
+    store.setItem(key, dataUrl)
+    return
+  }
+  const db = await openDB()
+  await tx(db, META_STORE, 'readwrite', (s) => s.put({ key, value: dataUrl }))
 }
 
 /**
  * Load a thumbnail data URL for a design. Returns null if not found.
  */
-export function loadThumbnail(
+export async function loadThumbnail(
   id: string,
   storage?: StorageAdapter,
-): string | null {
-  const store = storage ?? getGlobalStorage()
-  return store.getItem(`${THUMB_KEY_PREFIX}${id}`)
+): Promise<string | null> {
+  await migrateLocalStorage()
+  const store = resolveStore(storage)
+  const key = `${THUMB_KEY_PREFIX}${id}`
+  if (store) return store.getItem(key)
+  const db = await openDB()
+  const rec = await tx<{ key: string; value: string } | undefined>(
+    db, META_STORE, 'readonly', (s) => s.get(key),
+  )
+  return rec?.value ?? null
 }
 
 /**
  * Rename a design in the index.
  */
-export function renameDesign(
+export async function renameDesign(
   id: string,
   newName: string,
   storage?: StorageAdapter,
-): void {
-  const store = storage ?? getGlobalStorage()
-  const indexRaw = store.getItem(INDEX_KEY)
-  if (!indexRaw) return
-
-  let index: Array<{ id: string; name: string; updatedAt: string }>
-  try {
-    index = JSON.parse(indexRaw)
-  } catch {
-    return
-  }
-
+): Promise<void> {
+  await migrateLocalStorage()
+  const index = await readIndex(storage)
   const entry = index.find((e) => e.id === id)
-  if (entry) {
-    entry.name = newName
-    entry.updatedAt = new Date().toISOString()
-    store.setItem(INDEX_KEY, JSON.stringify(index))
-  }
+  if (!entry) return
+  entry.name = newName
+  entry.updatedAt = new Date().toISOString()
+  await writeIndex(index, storage)
 }
 
 /**
  * Duplicate a design. Copies the doc under a new id and updates the index.
  * Returns the new design id.
  */
-export function duplicateDesign(
+export async function duplicateDesign(
   id: string,
   storage?: StorageAdapter,
-): string {
-  const doc = loadDesign(id, storage)
+): Promise<string> {
+  const doc = await loadDesign(id, storage)
   if (!doc) throw new Error(`Design "${id}" not found`)
 
   const newId = `id_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
@@ -225,28 +408,6 @@ export function duplicateDesign(
   newDoc.nodes = newNodes
   newDoc.rootOrder = Object.keys(newNodes)
 
-  saveDesign(newId, newDoc, storage)
+  await saveDesign(newId, newDoc, storage)
   return newId
-}
-
-/**
- * Get the global storage adapter (localStorage when available).
- */
-function getGlobalStorage(): StorageAdapter {
-  if (typeof globalThis.localStorage !== 'undefined') {
-    return globalThis.localStorage
-  }
-  // Fallback for environments without localStorage.
-  const data: Record<string, string> = {}
-  return {
-    getItem(key: string): string | null {
-      return data[key] ?? null
-    },
-    setItem(key: string, value: string): void {
-      data[key] = value
-    },
-    removeItem(key: string): void {
-      delete data[key]
-    },
-  }
 }

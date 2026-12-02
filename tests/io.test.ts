@@ -450,54 +450,54 @@ describe('autosave', () => {
     }
   }
 
-  it('save + list + load', () => {
+  it('save + list + load', async () => {
     const storage = makeFakeStorage()
     const doc = makeBoxDoc([20, 20, 20])
     const id = 'design_1'
 
-    saveDesign(id, doc, storage)
+    await saveDesign(id, doc, storage)
 
-    const list = listDesigns(storage)
+    const list = await listDesigns(storage)
     expect(list.length).toBe(1)
     expect(list[0].id).toBe(id)
     expect(list[0].name).toBe(doc.name)
 
-    const loaded = loadDesign(id, storage)
+    const loaded = await loadDesign(id, storage)
     expect(loaded).not.toBeNull()
     expect(loaded!.name).toBe(doc.name)
     expect(Object.keys(loaded!.nodes).length).toBe(1)
   })
 
-  it('delete removes from index and storage', () => {
+  it('delete removes from index and storage', async () => {
     const storage = makeFakeStorage()
     const doc = makeBoxDoc([20, 20, 20])
     const id = 'design_2'
 
-    saveDesign(id, doc, storage)
-    expect(listDesigns(storage).length).toBe(1)
+    await saveDesign(id, doc, storage)
+    expect((await listDesigns(storage)).length).toBe(1)
 
-    deleteDesign(id, storage)
-    expect(listDesigns(storage).length).toBe(0)
-    expect(loadDesign(id, storage)).toBeNull()
+    await deleteDesign(id, storage)
+    expect((await listDesigns(storage)).length).toBe(0)
+    expect(await loadDesign(id, storage)).toBeNull()
   })
 
-  it('lastOpened / setLastOpened', () => {
+  it('lastOpened / setLastOpened', async () => {
     const storage = makeFakeStorage()
-    expect(lastOpened(storage)).toBeNull()
+    expect(await lastOpened(storage)).toBeNull()
 
-    setLastOpened('design_3', storage)
-    expect(lastOpened(storage)).toBe('design_3')
+    await setLastOpened('design_3', storage)
+    expect(await lastOpened(storage)).toBe('design_3')
   })
 
-  it('multiple designs in index', () => {
+  it('multiple designs in index', async () => {
     const storage = makeFakeStorage()
     const doc1 = makeBoxDoc([10, 10, 10])
     const doc2 = makeBoxDoc([30, 30, 30])
 
-    saveDesign('d1', doc1, storage)
-    saveDesign('d2', doc2, storage)
+    await saveDesign('d1', doc1, storage)
+    await saveDesign('d2', doc2, storage)
 
-    const list = listDesigns(storage)
+    const list = await listDesigns(storage)
     expect(list.length).toBe(2)
   })
 })

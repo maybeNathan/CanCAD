@@ -59,8 +59,12 @@ export function newDesignId(): string {
   return useDesignIdStore.getState().newDesignId()
 }
 
-// Resolve the id to open at startup: the last opened design, falling back to
-// the persisted / generated id.
-export function resolveStartupDesignId(): string {
-  return lastOpened() ?? getCurrentDesignId()
+// Resolve the id to open at startup: the last opened design (async — IndexedDB),
+// falling back to the persisted / generated id.
+export async function resolveStartupDesignId(): Promise<string> {
+  try {
+    const last = await lastOpened()
+    if (last) return last
+  } catch { /* storage unavailable */ }
+  return getCurrentDesignId()
 }

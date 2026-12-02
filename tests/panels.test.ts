@@ -127,49 +127,51 @@ describe('autosave storage', () => {
     storage = makeStorage()
   })
 
-  it('saves and loads a design', () => {
+  it('saves and loads a design', async () => {
     const doc = { ...emptyDoc(), name: 'test design' }
-    saveDesign('d1', doc, storage)
-    const loaded = loadDesign('d1', storage)
+    await saveDesign('d1', doc, storage)
+    const loaded = await loadDesign('d1', storage)
     expect(loaded).not.toBeNull()
     expect(loaded!.name).toBe('test design')
   })
 
-  it('returns null for unknown id', () => {
-    expect(loadDesign('nope', storage)).toBeNull()
+  it('returns null for unknown id', async () => {
+    expect(await loadDesign('nope', storage)).toBeNull()
   })
 
-  it('lists saved designs', () => {
+  it('lists saved designs', async () => {
     const doc1 = { ...emptyDoc(), name: 'first' }
     const doc2 = { ...emptyDoc(), name: 'second' }
-    saveDesign('a', doc1, storage)
-    saveDesign('b', doc2, storage)
-    const list = listDesigns(storage)
+    await saveDesign('a', doc1, storage)
+    await saveDesign('b', doc2, storage)
+    const list = await listDesigns(storage)
     expect(list.length).toBe(2)
     expect(list.map((d) => d.name).sort()).toEqual(['first', 'second'])
   })
 
-  it('updates index when overwriting a design', () => {
+  it('updates index when overwriting a design', async () => {
     const doc1 = { ...emptyDoc(), name: 'v1' }
     const doc2 = { ...emptyDoc(), name: 'v2' }
-    saveDesign('x', doc1, storage)
-    saveDesign('x', doc2, storage)
-    expect(listDesigns(storage).length).toBe(1)
-    expect(loadDesign('x', storage)!.name).toBe('v2')
+    await saveDesign('x', doc1, storage)
+    await saveDesign('x', doc2, storage)
+    const list = await listDesigns(storage)
+    expect(list.length).toBe(1)
+    const loaded = await loadDesign('x', storage)
+    expect(loaded!.name).toBe('v2')
   })
 
-  it('tracks last opened', () => {
-    expect(lastOpened(storage)).toBeNull()
-    setLastOpened('my-design', storage)
-    expect(lastOpened(storage)).toBe('my-design')
+  it('tracks last opened', async () => {
+    expect(await lastOpened(storage)).toBeNull()
+    await setLastOpened('my-design', storage)
+    expect(await lastOpened(storage)).toBe('my-design')
   })
 
-  it('deletes a design and updates index', () => {
-    saveDesign('del', { ...emptyDoc(), name: 'gone' }, storage)
-    expect(listDesigns(storage).length).toBe(1)
-    deleteDesign('del', storage)
-    expect(listDesigns(storage).length).toBe(0)
-    expect(loadDesign('del', storage)).toBeNull()
+  it('deletes a design and updates index', async () => {
+    await saveDesign('del', { ...emptyDoc(), name: 'gone' }, storage)
+    expect((await listDesigns(storage)).length).toBe(1)
+    await deleteDesign('del', storage)
+    expect((await listDesigns(storage)).length).toBe(0)
+    expect(await loadDesign('del', storage)).toBeNull()
   })
 })
 

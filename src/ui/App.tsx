@@ -89,21 +89,21 @@ function App() {
     return () => { delete (window as any).__bf.openDashboard }
   }, [])
 
-  const openDesign = useCallback((id: string) => {
-    const saved = loadDesign(id)
+  const openDesign = useCallback(async (id: string) => {
+    const saved = await loadDesign(id)
     if (saved) {
       getState().loadDoc(saved)
       setCurrentDesignId(id)
-      setLastOpened(id)
+      await setLastOpened(id)
     }
     setDashboardOpen(false)
   }, [])
 
-  const newDesign = useCallback(() => {
+  const newDesign = useCallback(async () => {
     const id = newDesignId()
     setCurrentDesignId(id)
     getState().newDoc()
-    setLastOpened(id)
+    await setLastOpened(id)
     setDashboardOpen(false)
   }, [])
 

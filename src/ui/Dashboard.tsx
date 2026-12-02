@@ -1,7 +1,7 @@
 // BoolForge — "My designs" dashboard overlay component.
 // Standalone: the orchestrator will wire it into the app later.
 
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
 import { listDesigns, loadDesign, deleteDesign, renameDesign, duplicateDesign, loadThumbnail, saveThumbnail, saveDesign, type StorageAdapter } from '../io/autosave'
 import { emptyDoc } from '../model/types'
 import './panels/Dashboard.css'
@@ -36,33 +36,51 @@ function generateId(): string {
 }
 
 export function Dashboard({ onOpen, onNew, onClose, storage }: DashboardProps) {
-  const [designs, setDesigns] = useState<DesignEntry[]>(() =>
-    listDesigns(storage).map((d) => ({ id: d.id, name: d.name, updatedAt: d.updatedAt })),
-  )
+  const [designs, setDesigns] = useState<DesignEntry[]>([])
+  const [thumbs, setThumbs] = useState<Record<string, string | null>>({})
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const renameInputRef = useRef<HTMLInputElement>(null)
 
-  // Refresh list after mutations.
-  const refresh = useCallback(() => {
-    setDesigns(listDesigns(storage).map((d) => ({ id: d.id, name: d.name, updatedAt: d.updatedAt })))
+  // Refresh list after mutations (async IndexedDB).
+  const refresh = useCallback(async () => {
+    const list = await listDesigns(storage)
+    setDesigns(list.map((d) => ({ id: d.id, name: d.name, updatedAt: d.updatedAt })))
   }, [storage])
 
+  // Load the list on mount.
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  // Load thumbnails asynchronously as the design list changes.
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      const map: Record<string, string | null> = {}
+      for (const d of designs) {
+        map[d.id] = await loadThumbnail(d.id, storage)
+      }
+      if (!cancelled) setThumbs(map)
+    })()
+    return () => { cancelled = true }
+  }, [designs, storage])
+
   const handleDelete = useCallback(
-    (id: string) => {
+    async (id: string) => {
       if (confirm('Delete this design?')) {
-        deleteDesign(id, storage)
-        refresh()
+        await deleteDesign(id, storage)
+        await refresh()
       }
     },
     [storage, refresh],
   )
 
   const handleDuplicate = useCallback(
-    (id: string) => {
+    async (id: string) => {
       try {
-        const newId = duplicateDesign(id, storage)
-        refresh()
+        const newId = await duplicateDesign(id, storage)
+        await refresh()
         return newId
       } catch (err) {
         alert(`Failed to duplicate: ${(err as Error).message}`)
@@ -78,20 +96,20 @@ export function Dashboard({ onOpen, onNew, onClose, storage }: DashboardProps) {
     setTimeout(() => renameInputRef.current?.focus(), 0)
   }, [])
 
-  const handleRenameSubmit = useCallback(() => {
+  const handleRenameSubmit = useCallback(async () => {
     if (renamingId && renameValue.trim()) {
-      renameDesign(renamingId, renameValue.trim(), storage)
-      refresh()
+      await renameDesign(renamingId, renameValue.trim(), storage)
+      await refresh()
     }
     setRenamingId(null)
   }, [renamingId, renameValue, storage, refresh])
 
-  const handleNew = useCallback(() => {
+  const handleNew = useCallback(async () => {
     // Create a minimal doc and save it, then open it.
     const id = generateId()
     const doc = emptyDoc('Untitled design')
-    saveDesign(id, doc, storage)
-    refresh()
+    await saveDesign(id, doc, storage)
+    await refresh()
     onOpen(id)
   }, [storage, refresh, onOpen])
 
@@ -114,7 +132,7 @@ export function Dashboard({ onOpen, onNew, onClose, storage }: DashboardProps) {
 
           {/* Existing design cards */}
           {designs.map((design) => {
-            const thumb = loadThumbnail(design.id, storage)
+            const thumb = thumbs[design.id] ?? null
             const isRenaming = renamingId === design.id
 
             return (

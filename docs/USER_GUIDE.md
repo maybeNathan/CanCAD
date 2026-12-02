@@ -135,17 +135,25 @@ The **Ruler tool** lets you measure distances between points in the scene. Activ
 
 ## Import
 
-Use the import button in the toolbar:
+Drag files onto the viewport, or use the import button (you can pick several files at once):
 
-- **STL** (binary or ASCII): imported as mesh shapes.
-- **OBJ**: imported as mesh shapes with optional material.
-- **SVG**: imported as cross-sections — the SVG paths are extruded into 3D shapes.
+- **STL** (binary or ASCII), **OBJ**, **3MF** (including PrusaSlicer / Bambu Studio project files): imported as mesh parts, placed side by side on the workplane.
+- **SVG**: the paths are extruded into 3D shapes.
 
-Imported meshes appear in the shape library under "Imported" and are stored as assets in the document.
+Broken STLs (open seams, duplicate triangles, small holes) are repaired automatically instead of being replaced by a blob. If a part comes in tiny (under 8 mm), a toast offers **Scale ×25.4** in case the file was in inches. Imported meshes can be resized, grouped, used as holes, shelled and exported like any other shape.
+
+## Shell (hollow)
+
+Select any part (including an imported STL or a group) and turn on **Hollow** in the Inspector's SHELL section:
+
+- **Wall thickness** — mm of material kept inside the outer surface (default 2 mm).
+- **Open** — *None* gives a closed hollow part (resin prints, lightweight parts); *Top* or *Bottom* removes that wall so you get a cup, box, tray or lamp shade.
+
+The outer surface stays exactly as it was. Shelling a large STL takes a second or two; moving the part afterwards is instant. The Outliner shows "shell 2 mm" on shelled parts.
 
 ## Export
 
-Use the **Export** dropdown in the toolbar to save your design:
+Use the **Export** dropdown in the toolbar to save your design. Tick **Selected only** to export just the selected parts (the file is then named after the part):
 
 - **STL** — exports all visible solids as a single binary STL file. The most widely supported format for 3D printing; use this for most slicers.
 - **STL ASCII** — same as STL but in ASCII text format. Larger file size, useful for debugging or simple text-based processing.
@@ -164,7 +172,7 @@ Use the **Export** dropdown in the toolbar to save your design:
 
 ## Designs Dashboard and Autosave
 
-BoolForge autosaves your current design to the browser's local storage. The **Designs** dashboard (accessible from the "My designs" button in the toolbar) shows all your saved designs. Click a design to load it; click the "+" button to start a new one.
+BoolForge autosaves your current design in the browser (IndexedDB, so designs with large STLs fit). The **Designs** dashboard (accessible from the "My designs" button in the toolbar) shows all your saved designs. Click a design to load it; click the "+" button to start a new one.
 
 ## Keyboard Shortcut Reference
 

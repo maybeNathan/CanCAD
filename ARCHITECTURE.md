@@ -137,3 +137,31 @@ When an unsupported shape is filleted, the Inspector shows the reason (e.g. "imp
 ### STEP export
 
 `BrepApi.step(doc, ids)` exports the given top-level nodes as a STEP file (world frame, with all fillets). The worker builds each node's recipe in world frame and calls `exportStep`. Export waits for any pending fillets via `flushBrep(doc)` before writing.
+
+---
+
+## Shell / hollow (`NodeBase.shell`, src/geometry/shell.ts)
+
+`shell?: { thickness, open: 'none'|'top'|'bottom' }` on any node (shape, group, imported mesh). Applied in
+`evaluate.ts buildLocal` AFTER fillets, in the node's local frame. Mesh-based so it works on STL imports
+(OpenCascade can't, and manifold's minkowskiDifference costs ~1–2 ms per triangle):
+Z-ray parity voxelization → exact EDT → binomial smoothing → `Manifold.levelSet` cavity → `solid − cavity`.
+Grid: h = thickness/4, coarsened to ≤ 3 M voxels. Outer surface stays exact; flat inner walls exact,
+curved ones ≈ +h/4. Timing: 0.2–2 s for 2k–22k-tri STLs, 0.34 s for a 390k-tri STL (thin walls).
+`open` marks everything beyond that face as inside so the cavity breaks through (cup / tray).
+A shelled CHILD inside a filleted group is rejected by brepSupport (the recipe can't express it).
+The local-geometry cache ignores the node's own transform/name/color, so dragging never re-shells.
+
+## STL / mesh import (src/geometry/meshRepair.ts)
+
+`repairToManifold`: as-is → tolerant weld (1e-4 × diagonal) + drop degenerate/duplicate/back-to-back
+triangles → voxel remesh (3-axis parity majority vote, smoothed occupancy, levelSet). Overlapping bodies
+are unioned (≤ 150k tris, ≤ 400 parts). `lastRepairReport(assetId)` says which path ran.
+Import: drag-drop or picker, multiple files, STL/OBJ/3MF/SVG, placed side by side; parts < 8 mm get a
+"Scale ×25.4 (was inches)" toast. Autosave is IndexedDB (large STLs fit; localStorage migrated).
+
+## 3MF (src/io/threemf.ts)
+
+Writer follows the 3MF core spec (`<vertices>`/`<triangles v1 v2 v3>`, object ids ≥ 1, basematerials id 1,
+3dmodel relationship type). Reader handles DEFLATE, `<components>` across model parts (PrusaSlicer /
+Bambu `3D/Objects/*.model`) and row-vector build transforms (translation = last three numbers).

@@ -87,6 +87,9 @@ describe('repair toast messages', () => {
       '"Cube" had mesh errors and was repaired (welded seams)',
     )
   })
+  it('hole fill says patched holes', () => {
+    expect(repairToastMessage('Cube', 'fill')).toBe('"Cube" had mesh errors and was repaired (patched holes)')
+  })
   it('voxel remesh warns about softened detail', () => {
     expect(repairToastMessage('Cube', 'voxel')).toBe(
       '"Cube" had mesh errors and was repaired (rebuilt — fine detail may be softened)',

@@ -160,7 +160,8 @@ evaluate/sync fold `shell:version` into hashes of shelled subtrees. Export calls
 ## STL / mesh import (src/geometry/meshRepair.ts)
 
 `repairToManifold`: as-is → tolerant weld (1e-4 × diagonal) + drop degenerate/duplicate/back-to-back
-triangles → voxel remesh (3-axis parity majority vote, smoothed occupancy, levelSet). Overlapping bodies
+triangles → hole fill (boundary edges chained into loops, each ear-clipped in its Newell plane; exact,
+gives up on non-manifold boundaries or > 200 loops / > 2000-vertex loops) → voxel remesh (3-axis parity majority vote, smoothed occupancy, levelSet). Overlapping bodies
 are unioned (≤ 150k tris, ≤ 400 parts). `lastRepairReport(assetId)` says which path ran; the importer shows a
 warning toast for repaired parts.
 Import: drag-drop or picker, multiple files, STL/OBJ/3MF/SVG, placed side by side; parts < 8 mm get a

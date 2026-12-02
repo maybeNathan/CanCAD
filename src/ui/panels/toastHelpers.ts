@@ -6,7 +6,8 @@ import type { RepairMethod } from '../../geometry/meshRepair'
 
 /** Message for the STL-repair toast shown after importing broken meshes. */
 export function repairToastMessage(name: string, method: RepairMethod): string {
-  return `"${name}" had mesh errors and was repaired (${method === 'weld' ? 'welded seams' : 'rebuilt — fine detail may be softened'})`
+  const how = method === 'weld' ? 'welded seams' : method === 'fill' ? 'patched holes' : 'rebuilt — fine detail may be softened'
+  return `"${name}" had mesh errors and was repaired (${how})`
 }
 
 /** One toast per import batch: up to 3 names, then "+N more". */

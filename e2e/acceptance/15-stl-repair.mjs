@@ -1,7 +1,7 @@
 // 15 — STL repair toast: build a broken binary STL in-test (a 20 mm cube with
 // ONE triangle removed → open hole), import it via the file input, and assert
 // the warning toast ("…was repaired") appears and the node's world bbox is
-// ≈ 20×20×20 (±1 mm).
+// exactly 20×20×20 (hole patched, not voxel-rebuilt).
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -77,7 +77,7 @@ export default async (page) => {
   const toastText = toastVisible ? (await toastEl.textContent()).trim() : ''
   console.log('Repair toast:', toastText || '(none)')
   if (!toastVisible) throw new Error('Expected a toast containing "repaired" after importing the broken STL')
-  if (!toastText.includes('had mesh errors and was repaired')) {
+  if (!toastText.includes('had mesh errors and was repaired (patched holes)')) {
     throw new Error(`Toast text unexpected: ${toastText}`)
   }
 
@@ -95,10 +95,10 @@ export default async (page) => {
   })
   console.log(`Node "${info.name}" world size: ${info.size.map((v) => v.toFixed(2)).join(' × ')} mm`)
   for (let i = 0; i < 3; i++) {
-    if (Math.abs(info.size[i] - 20) > 1) {
-      throw new Error(`Expected dimension ${i} ≈ 20 mm (±1), got ${info.size[i].toFixed(2)} mm`)
+    if (Math.abs(info.size[i] - 20) > 0.01) {
+      throw new Error(`Expected dimension ${i} = 20 mm (±0.01), got ${info.size[i].toFixed(2)} mm`)
     }
   }
 
-  console.log('PASS: broken STL imported, repaired toast shown, bbox ≈ 20×20×20')
+  console.log('PASS: broken STL imported, repaired toast shown, hole patched, bbox = 20×20×20')
 }

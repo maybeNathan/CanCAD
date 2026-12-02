@@ -4,12 +4,15 @@
 //   1. as-is (after manifold's merge())                                   → method 'none'
 //   2. tolerant weld (1e-4 × bbox diagonal), drop degenerate, duplicate and
 //      back-to-back (internal) triangles                                 → method 'weld'
-//   3. voxel remesh: inside = majority vote of ray parity along X, Y and Z, smoothed occupancy,
+//   3. hole fill: chain the boundary edges of the welded mesh into loops and triangulate each loop
+//      (ear clipping in its best-fit plane) — exact for the common "a few triangles missing" case
+//                                                                         → method 'fill'
+//   4. voxel remesh: inside = majority vote of ray parity along X, Y and Z, smoothed occupancy,
 //      Manifold.levelSet at 0.5 (approximate: details below ~maxDim/160 are lost) → method 'voxel'
 import type { MeshAsset } from '../model/types'
 import { voxelizeZParity, type ShellGrid } from './shell'
 
-export type RepairMethod = 'none' | 'weld' | 'voxel'
+export type RepairMethod = 'none' | 'weld' | 'fill' | 'voxel'
 export interface RepairReport {
   repaired: boolean
   method: RepairMethod
@@ -55,6 +58,12 @@ export function repairToManifold(wasm: any, asset: MeshAsset, assetId = ''): { m
   const welded = weldAndClean(asset.positions, asset.indices)
   const w = tryBuild(welded.positions, welded.indices)
   if (w) return done(w, 'weld')
+
+  const filled = fillHoles(welded.positions, welded.indices)
+  if (filled) {
+    const f = tryBuild(welded.positions, filled)
+    if (f) return done(f, 'fill')
+  }
 
   return done(voxelRemesh(wasm, asset.positions, asset.indices), 'voxel')
 }
@@ -124,6 +133,102 @@ export function weldAndClean(pos: ArrayLike<number>, idx: ArrayLike<number>): { 
   const indices: number[] = []
   for (const t of tris) if (t) indices.push(t[0], t[1], t[2])
   return { positions, indices }
+}
+
+const MAX_HOLE_LOOPS = 200
+const MAX_LOOP_VERTS = 2000
+
+/** Close the open boundary loops of a welded mesh. Returns the new index list, or null when the
+ *  mesh has no holes, a boundary is non-manifold (a vertex with several open edges leaving it),
+ *  or there are too many / too large holes to be a "slightly broken" part. */
+export function fillHoles(pos: ArrayLike<number>, idx: ArrayLike<number>): number[] | null {
+  const nv = pos.length / 3
+  const key = (a: number, b: number) => a * nv + b
+  const directed = new Set<number>()
+  for (let f = 0; f < idx.length; f += 3) {
+    for (let c = 0; c < 3; c++) directed.add(key(idx[f + c], idx[f + ((c + 1) % 3)]))
+  }
+  // boundary half-edge a→b: present, its twin b→a missing. next[a] = b along the boundary.
+  const next = new Map<number, number>()
+  for (let f = 0; f < idx.length; f += 3) {
+    for (let c = 0; c < 3; c++) {
+      const a = idx[f + c], b = idx[f + ((c + 1) % 3)]
+      if (directed.has(key(b, a))) continue
+      if (next.has(a)) return null // non-manifold boundary vertex
+      next.set(a, b)
+    }
+  }
+  if (next.size === 0) return null
+  const out = Array.from(idx)
+  const used = new Set<number>()
+  let loops = 0
+  for (const start of next.keys()) {
+    if (used.has(start)) continue
+    const loop: number[] = []
+    let v = start
+    while (!used.has(v)) {
+      used.add(v)
+      loop.push(v)
+      const n = next.get(v)
+      if (n === undefined || loop.length > MAX_LOOP_VERTS) return null
+      v = n
+    }
+    if (v !== start || loop.length < 3) return null
+    if (++loops > MAX_HOLE_LOOPS) return null
+    // the patch runs opposite to the boundary direction
+    loop.reverse()
+    for (const t of triangulateLoop(pos, loop)) out.push(t[0], t[1], t[2])
+  }
+  return out
+}
+
+/** Ear-clip a closed 3D loop projected on its Newell plane; centroid-free fan as a fallback. */
+function triangulateLoop(pos: ArrayLike<number>, loop: number[]): Array<[number, number, number]> {
+  const P = (v: number) => [pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]]
+  let nx = 0, ny = 0, nz = 0
+  for (let i = 0; i < loop.length; i++) {
+    const a = P(loop[i]), b = P(loop[(i + 1) % loop.length])
+    nx += (a[1] - b[1]) * (a[2] + b[2])
+    ny += (a[2] - b[2]) * (a[0] + b[0])
+    nz += (a[0] - b[0]) * (a[1] + b[1])
+  }
+  // drop the dominant normal axis; keep handedness so the loop's winding is CCW in 2D
+  const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz)
+  const drop = az >= ax && az >= ay ? 2 : ay >= ax ? 1 : 0
+  const sign = [nx, ny, nz][drop] >= 0 ? 1 : -1
+  const u = (drop + 1) % 3, w = (drop + 2) % 3
+  const pt = loop.map((v) => { const p = P(v); return [p[u], p[w] * sign] })
+  const cross = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+  const tris: Array<[number, number, number]> = []
+  const rem = loop.map((_, i) => i)
+  let guard = rem.length * rem.length
+  while (rem.length > 3 && guard-- > 0) {
+    let clipped = false
+    for (let k = 0; k < rem.length; k++) {
+      const i0 = rem[(k + rem.length - 1) % rem.length], i1 = rem[k], i2 = rem[(k + 1) % rem.length]
+      const a = pt[i0], b = pt[i1], c = pt[i2]
+      if (cross(a, b, c) <= 0) continue // reflex or degenerate
+      let inside = false
+      for (const j of rem) {
+        if (j === i0 || j === i1 || j === i2) continue
+        const p = pt[j]
+        if (cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0) { inside = true; break }
+      }
+      if (inside) continue
+      tris.push([loop[i0], loop[i1], loop[i2]])
+      rem.splice(k, 1)
+      clipped = true
+      break
+    }
+    if (!clipped) break
+  }
+  if (rem.length === 3) {
+    tris.push([loop[rem[0]], loop[rem[1]], loop[rem[2]]])
+    return tris
+  }
+  // non-simple projection: fan over what is left
+  for (let k = 1; k + 1 < rem.length; k++) tris.push([loop[rem[0]], loop[rem[k]], loop[rem[k + 1]]])
+  return tris
 }
 
 function sameOrientation(p: [number, number, number], q: [number, number, number]): boolean {

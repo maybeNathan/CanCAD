@@ -140,7 +140,7 @@ Drag files onto the viewport, or use the import button (you can pick several fil
 - **STL** (binary or ASCII), **OBJ**, **3MF** (including PrusaSlicer / Bambu Studio project files): imported as mesh parts, placed side by side on the workplane.
 - **SVG**: the paths are extruded into 3D shapes.
 
-Broken STLs (open seams, duplicate triangles, small holes) are repaired automatically instead of being replaced by a blob. If a part comes in tiny (under 8 mm), a toast offers **Scale ×25.4** in case the file was in inches. Imported meshes can be resized, grouped, used as holes, shelled and exported like any other shape.
+Broken STLs (open seams, duplicate triangles, small holes) are repaired automatically instead of being replaced by a blob: seams are welded and holes patched exactly; only badly broken meshes are rebuilt approximately (a warning toast says which). If a part comes in tiny (under 8 mm), a toast offers **Scale ×25.4** in case the file was in inches. Imported meshes can be resized, grouped, used as holes, shelled and exported like any other shape.
 
 ## Shell (hollow)
 

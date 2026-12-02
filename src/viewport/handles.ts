@@ -20,6 +20,9 @@ import type { Doc, Vec3 } from '../model/types'
 const DEG2RAD = Math.PI / 180
 const MIN_SIZE = 0.1 // mm
 const HANDLE_PX = 9 // screen-constant handle size (CSS px)
+const RESIZE_HANDLE_PX = 6.5 // corner / edge / height (resize) handles are drawn smaller
+const RESIZE_HANDLE_COLOR = 0x111111
+const isResizeKind = (k: string): boolean => !(k === 'lift' || k === 'rz' || k === 'rx' || k === 'ry')
 const HIT_RADIUS_PX = 14
 const LABEL_OFFSET_PX = 16
 
@@ -372,7 +375,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     const mk = (kind: HandleKind, local: [number, number, number], geo?: THREE.BufferGeometry, color?: number): void => {
       const mesh = new THREE.Mesh(
         geo ?? HANDLE_GEO,
-        new THREE.MeshBasicMaterial({ color: color ?? 0xffffff, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
+        new THREE.MeshBasicMaterial({ color: color ?? RESIZE_HANDLE_COLOR, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
       )
       mesh.renderOrder = 910
       mesh.userData.handle = { kind, local: new THREE.Vector3(...local) }
@@ -469,7 +472,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
         ? new THREE.Vector3(hd.local.x, hd.local.y, hd.local.z)
         : new THREE.Vector3(hd.local.x, hd.local.y, hd.local.z).applyQuaternion(q).add(new THREE.Vector3(p[0], p[1], p[2]))
       mesh.position.copy(world)
-      mesh.scale.setScalar(scale)
+      mesh.scale.setScalar(isResizeKind(hd.kind) ? (scale * RESIZE_HANDLE_PX) / HANDLE_PX : scale)
       state.meshByKind.set(hd.kind, mesh)
       // Explicit projection (world -> view -> clip) using the same matrices the
       // drag ray inverts, so handle screen positions and pointer->world mapping
@@ -604,7 +607,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     if (kind === 'lift') return 0x222222
     if (kind === 'rz' || kind === 'rx' || kind === 'ry') return ARC_COLORS[kind] ?? 0xffffff
     if (kind.startsWith('gc') || kind === 'gh') return new THREE.Color(THEME.selection).getHex()
-    return 0xffffff
+    return RESIZE_HANDLE_COLOR
   }
 
   // ---------- Drag planes / projections ----------

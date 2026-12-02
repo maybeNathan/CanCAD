@@ -5,13 +5,15 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from '../../model/store'
 import { SHAPES } from '../../geometry/shapes'
 import { pickFile, downloadBlob } from '../../io/browser'
-import { serializeDoc, parseDoc, importMeshAsShape } from '../../io/project'
+import { serializeDoc, parseDoc, importMeshAsShape, findSideBySidePosition, meshLargestDim } from '../../io/project'
 import { exportDoc, exportPartsZip } from '../../io/exportDoc'
 import { parseSTL } from '../../io/stl'
 import { parseOBJ } from '../../io/obj'
+import { parse3MF } from '../../io/threemf'
 import { importSVGAsShape } from '../../io/svg'
-import { getWasm } from '../../geometry/kernel'
+import { getWasm, fitToSize } from '../../geometry/kernel'
 import { useToastStore } from './ToastStore'
+import type { Doc, Vec3 } from '../../model/types'
 import './panels.css'
 
 // ── SVG icons (16×16, fill: currentColor) ───────────────────────────
@@ -162,51 +164,188 @@ export default function Toolbar() {
   const importInputRef = useRef<HTMLInputElement>(null)
   const openImport = useCallback(() => { importInputRef.current?.click() }, [])
 
-  const handleImportFile = useCallback(async (file: File) => {
-    try {
-      const name = file.name.replace(/\.[^.]+$/, '')
-      // SVG is parsed from text (2D paths → extruded mesh).
-      if (file.name.toLowerCase().endsWith('.svg')) {
-        const text = await file.text()
-        const { doc: imported, id } = await importSVGAsShape(doc, name, text, getWasm())
-        const merged = {
-          ...imported,
-          nodes: { ...doc.nodes, ...imported.nodes },
-          rootOrder: [...doc.rootOrder, ...imported.rootOrder],
-          assets: { ...doc.assets, ...imported.assets },
-        }
-        applyDoc(merged)
-        select([id])
-        return
-      }
-      const buf = await file.arrayBuffer()
-      let mesh: { positions: number[]; indices: number[] }
-      if (file.name.endsWith('.stl')) {
-        mesh = parseSTL(buf)
-      } else {
-        const text = new TextDecoder().decode(buf)
-        mesh = parseOBJ(text)
-      }
-      const { doc: imported } = importMeshAsShape(doc, name, mesh)
-      // Merge imported nodes into the current doc and apply with history
+  const applyMerged = useCallback((merged: Doc, selectIds: string[]) => {
+    applyDoc(merged)
+    if (selectIds.length > 0) select(selectIds)
+  }, [applyDoc, select])
+
+  // Scale every coordinate of a mesh by `f` and return a new mesh.
+  const scaleMesh = useCallback((mesh: { positions: number[]; indices: number[] }, f: number) => {
+    const positions = mesh.positions.map((v) => v * f)
+    return { positions, indices: mesh.indices }
+  }, [])
+
+  // Import one file into the CURRENT doc state (read fresh from the store each
+  // call so multi-imports accumulate correctly). Returns { id, smallInches }.
+  const importOne = useCallback(async (file: File): Promise<{ id: string; smallInches: boolean } | null> => {
+    const cur = useStore.getState()
+    const doc = cur.doc
+    const name = file.name.replace(/\.[^.]+$/, '')
+
+    if (file.name.toLowerCase().endsWith('.svg')) {
+      const text = await file.text()
+      const { doc: imported, id } = await importSVGAsShape(doc, name, text, getWasm())
       const merged = {
         ...imported,
         nodes: { ...doc.nodes, ...imported.nodes },
         rootOrder: [...doc.rootOrder, ...imported.rootOrder],
         assets: { ...doc.assets, ...imported.assets },
       }
-      applyDoc(merged)
-    } catch (e) {
-      addToast(e instanceof Error ? e.message : 'Failed to import', 'error')
+      applyMerged(merged, [id])
+      return { id, smallInches: false }
     }
-  }, [doc, applyDoc, select, addToast])
+
+    const buf = await file.arrayBuffer()
+    const lower = file.name.toLowerCase()
+    let meshes: Array<{ positions: number[]; indices: number[]; partName?: string }>
+
+    if (lower.endsWith('.stl')) {
+      meshes = [parseSTL(buf)]
+    } else if (lower.endsWith('.3mf')) {
+      const parsed = await parse3MF(buf)
+      if (parsed.length === 0) throw new Error('No objects found in 3MF')
+      meshes = parsed.map((p) => ({ positions: p.positions, indices: p.indices, partName: p.name || undefined }))
+    } else {
+      const text = new TextDecoder().decode(buf)
+      meshes = [parseOBJ(text)]
+    }
+
+    const newIds: string[] = []
+    let smallInches = false
+    let workingDoc = doc
+    for (const [mi, mesh] of meshes.entries()) {
+      const partName = meshes.length > 1 && mesh.partName ? mesh.partName : name
+      const largestDim = meshLargestDim(mesh)
+      const small = largestDim > 0 && largestDim < 8
+      const { doc: imported, id, size } = importMeshAsShape(workingDoc, partName, mesh)
+      const [w, d] = size
+      const [px, py] = findSideBySidePosition(workingDoc, w, d)
+      workingDoc = { ...imported, nodes: { ...imported.nodes, [id]: { ...imported.nodes[id], transform: { ...imported.nodes[id].transform, position: [px, py, 0] as Vec3 } } } }
+      newIds.push(id)
+      if (small && !smallInches) smallInches = true
+      void mi
+    }
+
+    // Merge the accumulated workingDoc into the store in one undo step.
+    const merged: Doc = {
+      ...workingDoc,
+      nodes: { ...doc.nodes, ...workingDoc.nodes },
+      rootOrder: [...doc.rootOrder, ...workingDoc.rootOrder.filter((rid) => !doc.rootOrder.includes(rid))],
+      assets: { ...doc.assets, ...workingDoc.assets },
+    }
+    applyMerged(merged, newIds)
+    return { id: newIds[newIds.length - 1], smallInches }
+  }, [applyMerged, scaleMesh])
+
+  // Scale every imported part by 25.4 (inches → mm). One undo step.
+  const applyInchScale = useCallback(async (ids: string[]) => {
+    const cur = useStore.getState()
+    const doc = cur.doc
+    const newNodes = { ...doc.nodes }
+    const newAssets = { ...doc.assets }
+    for (const id of ids) {
+      const node = doc.nodes[id]
+      if (!node || node.type !== 'shape' || node.kind !== 'mesh') continue
+      const assetId = node.params.assetId as string | undefined
+      if (!assetId || !newAssets[assetId]) continue
+      const asset = newAssets[assetId]
+      const scaledAsset = { ...asset, positions: asset.positions.map((v) => v * 25.4) }
+      newAssets[assetId] = scaledAsset
+      newNodes[id] = { ...node, size: [node.size[0] * 25.4, node.size[1] * 25.4, node.size[2] * 25.4] }
+    }
+    const merged = { ...doc, nodes: newNodes, assets: newAssets }
+    applyMerged(merged, ids)
+  }, [applyMerged])
+
+  // Import a batch of files (file picker or drag-drop). Places each side by
+  // side on the workplane (z=0, no overlap), selects the last import, and
+  // shows an inch-fix toast for parts smaller than 8 mm.
+  const importFiles = useCallback(async (files: File[]) => {
+    const list = files.filter((f) => /\.(stl|obj|3mf|svg)$/i.test(f.name))
+    if (list.length === 0) return
+    const allIds: string[] = []
+    let anySmall = false
+    for (const file of list) {
+      try {
+        const res = await importOne(file)
+        if (res) {
+          allIds.push(res.id)
+          if (res.smallInches) anySmall = true
+        }
+      } catch (e) {
+        addToast(`${file.name}: ${e instanceof Error ? e.message : 'import failed'}`, 'error')
+      }
+    }
+    if (allIds.length > 0) select(allIds)
+    if (anySmall && allIds.length > 0) {
+      addToast(
+        'Looks like inches (< 8 mm). Scale up?',
+        'info',
+        'Scale ×25.4 (was inches)',
+        () => { void applyInchScale(allIds) },
+      )
+    }
+  }, [importOne, applyInchScale, select, addToast])
 
   // A persistent hidden input makes the picker scriptable (page.setInputFiles).
   const onImportChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) void handleImportFile(file)
-    e.target.value = '' // allow re-importing the same file
-  }, [handleImportFile])
+    const files = Array.from(e.target.files ?? [])
+    if (files.length > 0) void importFiles(files)
+    e.target.value = '' // allow re-importing the same file(s)
+  }, [importFiles])
+
+  // ── Drag & drop files onto the window ───────────────────────────────
+  const [dragOver, setDragOver] = useState(false)
+  const dragCounter = useRef(0)
+
+  useEffect(() => {
+    const hasFiles = (e: DragEvent): boolean =>
+      !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')
+
+    const onDragEnter = (e: DragEvent): void => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      dragCounter.current += 1
+      setDragOver(true)
+    }
+    const onDragOver = (e: DragEvent): void => {
+      if (hasFiles(e)) e.preventDefault()
+    }
+    const onDragLeave = (e: DragEvent): void => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      dragCounter.current -= 1
+      if (dragCounter.current <= 0) {
+        dragCounter.current = 0
+        setDragOver(false)
+      }
+    }
+    const onDrop = (e: DragEvent): void => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      dragCounter.current = 0
+      setDragOver(false)
+      const files = Array.from(e.dataTransfer?.files ?? [])
+      if (files.length > 0) void importFiles(files)
+    }
+
+    window.addEventListener('dragenter', onDragEnter)
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('dragleave', onDragLeave)
+    window.addEventListener('drop', onDrop)
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter)
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('dragleave', onDragLeave)
+      window.removeEventListener('drop', onDrop)
+    }
+  }, [importFiles])
+
+  // "Selected only" — restrict every export format to the current selection.
+  // Default false = export all visible (the previous behavior).
+  const [selectedOnly, setSelectedOnly] = useState(false)
+
+  const exportIds = selectedOnly ? selection : undefined
 
   const handleExport = useCallback(async (format: 'stl' | 'stl-ascii' | 'obj' | '3mf' | '3mf-color' | 'obj-mtl-zip' | 'step') => {
     setExportOpen(false)
@@ -217,13 +356,13 @@ export default function Toolbar() {
     })
     if (hasFillets) addToast('Computing fillets…', 'info')
     try {
-      const ids = selection.length > 0 ? selection : undefined
+      const ids = exportIds
       const result = await exportDoc(doc, format, ids)
       downloadBlob(result.data as BlobPart, result.filename, result.mime)
     } catch (e) {
       addToast(e instanceof Error ? e.message : 'Export failed', 'error')
     }
-  }, [doc, selection, addToast])
+  }, [doc, exportIds, addToast])
 
   const handleExportPartsZip = useCallback(async () => {
     setExportOpen(false)
@@ -233,12 +372,12 @@ export default function Toolbar() {
     })
     if (hasFillets) addToast('Computing fillets…', 'info')
     try {
-      const result = await exportPartsZip(doc, 'stl')
+      const result = await exportPartsZip(doc, 'stl', exportIds)
       downloadBlob(result.data as BlobPart, result.filename, result.mime)
     } catch (e) {
       addToast(e instanceof Error ? e.message : 'Export failed', 'error')
     }
-  }, [doc, addToast])
+  }, [doc, exportIds, addToast])
 
   // ── Edit actions ──────────────────────────────────────────────────
 
@@ -393,12 +532,13 @@ export default function Toolbar() {
         </div>
 
         {btn({ onClick: handleSave, title: 'Save design', label: 'Save', icon: ICONS.save })}
-        {btn({ onClick: openImport, title: 'Import STL / OBJ / SVG', label: 'Import', icon: ICONS.open })}
-        {/* Persistent hidden input: scriptable via page.setInputFiles */}
+        {btn({ onClick: openImport, title: 'Import STL / OBJ / 3MF / SVG', label: 'Import', icon: ICONS.open })}
+        {/* Persistent hidden input: scriptable via page.setInputFiles (multi-file) */}
         <input
           ref={importInputRef}
           type="file"
-          accept=".stl,.obj,.svg"
+          accept=".stl,.obj,.3mf,.svg"
+          multiple
           style={{ display: 'none' }}
           onChange={onImportChange}
         />
@@ -461,6 +601,18 @@ export default function Toolbar() {
         </button>
         {exportOpen && (
           <div className="bf-dropdown" style={{ left: 0, minWidth: 200 }}>
+            <label
+              style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', fontSize: 12, color: '#4a5568', borderBottom: '1px solid #f0f2f5', cursor: selLen > 0 ? 'pointer' : 'default', opacity: selLen > 0 ? 1 : 0.5 }}
+              title={selLen > 0 ? 'Export only the selected parts' : 'Select something to export only the selection'}
+            >
+              <input
+                type="checkbox"
+                checked={selectedOnly}
+                disabled={selLen === 0}
+                onChange={(e) => setSelectedOnly(e.target.checked)}
+              />
+              Selected only {selLen > 0 ? `(${selLen})` : ''}
+            </label>
             {(['stl', 'stl-ascii', 'obj', '3mf'] as const).map((fmt) => (
               <button
                 key={fmt}
@@ -557,6 +709,31 @@ export default function Toolbar() {
         label: '?',
         icon: null,
       })}
+
+      {/* Drop-zone overlay: shown while files are dragged over the window */}
+      {dragOver && (
+        <div
+          data-bf="drop-overlay"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'rgba(30, 136, 255, 0.12)',
+            border: '3px dashed #1e88ff',
+            borderRadius: 8,
+            pointerEvents: 'none',
+            color: '#1e88ff',
+            fontSize: 22,
+            fontWeight: 600,
+            userSelect: 'none',
+          }}
+        >
+          Drop STL / OBJ / 3MF / SVG to import
+        </div>
+      )}
     </div>
   )
 }

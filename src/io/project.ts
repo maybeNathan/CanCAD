@@ -107,18 +107,107 @@ let newId: () => string
 let counter = 0
 newId = () => `id_${Date.now()}_${counter++}`
 
+// ── layout helpers (pure — used by the Toolbar import flow) ─────────────────
+
+/**
+ * Place a box of footprint [w, d] centered at (cx, cy) on the XY workplane
+ * without overlapping any existing top-level node's world footprint (with a
+ * small gap). Uses 25 mm spiral offsets (like placeNewShape) and returns the
+ * first clear spot, rounded to 0.01 mm.
+ */
+export function findSideBySidePosition(
+  doc: Doc,
+  w: number,
+  d: number,
+  startX = 0,
+  startY = 0,
+): [number, number] {
+  const eps = 2 // mm gap margin
+  const hw = w / 2 + eps
+  const hd = d / 2 + eps
+
+  const occupied: Array<{ minX: number; maxX: number; minY: number; maxY: number }> = []
+  for (const id of doc.rootOrder) {
+    const root = doc.nodes[id]
+    if (!root || root.hidden) continue
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    const walk = (nodeId: string): void => {
+      const node = doc.nodes[nodeId]
+      if (!node) return
+      if (node.type === 'shape') {
+        const [sw, sd] = node.size
+        const px = node.transform.position[0]
+        const py = node.transform.position[1]
+        minX = Math.min(minX, px - sw / 2)
+        minY = Math.min(minY, py - sd / 2)
+        maxX = Math.max(maxX, px + sw / 2)
+        maxY = Math.max(maxY, py + sd / 2)
+      } else {
+        for (const c of node.children) walk(c)
+      }
+    }
+    walk(id)
+    if (minX <= maxX) occupied.push({ minX, maxX, minY, maxY })
+  }
+
+  const clearAt = (cx: number, cy: number): boolean => {
+    for (const b of occupied) {
+      if (cx - hw < b.maxX && cx + hw > b.minX && cy - hd < b.maxY && cy + hd > b.minY) {
+        return false
+      }
+    }
+    return true
+  }
+
+  const round = (v: number): number => Math.round(v * 100) / 100
+  const step = 25
+  if (clearAt(startX, startY)) return [round(startX), round(startY)]
+  for (let ring = 1; ring <= 12; ring++) {
+    const r = ring * step
+    const offs: Array<[number, number]> = [[r, 0], [-r, 0], [0, r], [0, -r]]
+    if (ring >= 2) offs.push([r, r], [r, -r], [-r, r], [-r, -r])
+    for (const [ox, oy] of offs) {
+      if (clearAt(startX + ox, startY + oy)) return [round(startX + ox), round(startY + oy)]
+    }
+  }
+  // Give up gracefully: place far to the right.
+  return [round(startX + 12 * step), round(startY)]
+}
+
+/**
+ * Largest bbox extent of a mesh in mm.
+ */
+export function meshLargestDim(mesh: { positions: number[] }): number {
+  const p = mesh.positions
+  if (p.length < 3) return 0
+  let minX = Infinity, minY = Infinity, minZ = Infinity
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity
+  for (let i = 0; i < p.length; i += 3) {
+    if (p[i] < minX) minX = p[i]
+    if (p[i + 1] < minY) minY = p[i + 1]
+    if (p[i + 2] < minZ) minZ = p[i + 2]
+    if (p[i] > maxX) maxX = p[i]
+    if (p[i + 1] > maxY) maxY = p[i + 1]
+    if (p[i + 2] > maxZ) maxZ = p[i + 2]
+  }
+  return Math.max(maxX - minX, maxY - minY, maxZ - minZ)
+}
+
 // ── import mesh as shape ────────────────────────────────────────────────────
 
 /**
  * Import a mesh asset into a doc, creating a ShapeNode of kind 'mesh'.
  * The mesh is recentered so its bbox is centered in X/Y with min z = 0.
+ * `position` (default [0,0,0]) is where the node's local origin lands — the
+ * importer uses findSideBySidePosition() so multi-imports sit side by side.
  * Returns a NEW doc (does not mutate).
  */
 export function importMeshAsShape(
   doc: Doc,
   name: string,
   mesh: { positions: number[]; indices: number[] },
-): { doc: Doc; id: string } {
+  position: Vec3 = [0, 0, 0],
+): { doc: Doc; id: string; size: Vec3 } {
   // Deep-clone the doc so we don't mutate.
   const newDoc = JSON.parse(serializeDoc(doc)) as Doc
 
@@ -146,7 +235,7 @@ export function importMeshAsShape(
     kind: 'mesh',
     parentId: null,
     transform: {
-      position: [0, 0, 0] as Vec3,
+      position: [...position] as Vec3,
       rotation: [0, 0, 0] as Vec3,
     },
     color: '#9aa5b1',
@@ -160,7 +249,7 @@ export function importMeshAsShape(
   newDoc.nodes[id] = shapeNode as unknown as DocNode
   newDoc.rootOrder = [...newDoc.rootOrder, id]
 
-  return { doc: newDoc, id }
+  return { doc: newDoc, id, size }
 }
 
 /**

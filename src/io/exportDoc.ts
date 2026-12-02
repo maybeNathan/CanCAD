@@ -27,7 +27,10 @@ export async function exportDoc(
   format: ExportFormat,
   ids?: string[],
 ): Promise<ExportResult> {
-  const baseName = sanitizeFilename(doc.name || 'untitled')
+  // File name: the design name, or the single selected part's name.
+  const singleName =
+    ids && ids.length === 1 && doc.nodes[ids[0]] ? doc.nodes[ids[0]].name : null
+  const baseName = sanitizeFilename((singleName ?? doc.name) || 'untitled')
 
   // Await any in-flight B-rep fillet meshes so the exported geometry matches
   // what the user sees (no-op for docs without fillets).
@@ -141,9 +144,9 @@ function sanitizeFilename(name: string): string {
  * Collect all top-level non-hole nodes. For groups, the whole group geometry
  * is exported as one part (the group is evaluated as a unit).
  */
-export function collectParts(doc: Doc): Array<{ name: string; id: string }> {
+export function collectParts(doc: Doc, ids?: string[]): Array<{ name: string; id: string }> {
   const parts: Array<{ name: string; id: string }> = []
-  for (const id of doc.rootOrder) {
+  for (const id of ids ?? doc.rootOrder) {
     const n = doc.nodes[id]
     if (!n || n.hidden || n.hole) continue
     parts.push({ name: n.name, id })
@@ -164,11 +167,13 @@ export { crc32 }
 export async function exportPartsZip(
   doc: Doc,
   format: 'stl' | 'stl-ascii' = 'stl',
+  ids?: string[],
 ): Promise<ExportResult> {
   // Ensure B-rep fillet meshes are ready before evaluating part geometry.
   await flushBrep(doc)
 
-  const parts = collectParts(doc)
+  // `ids` filters which top-level parts are zipped (default: all visible).
+  const parts = collectParts(doc, ids)
   if (parts.length === 0) {
     throw new Error('No parts to export')
   }

@@ -9,7 +9,7 @@ import { rotateAboutCenter } from '../../viewport/pivot'
 import { getBrepApi, retryBrepMesh } from '../../geometry/brepRouting'
 import { useBrepStore } from '../../geometry/brepStore'
 import { newId } from '../../model/ids'
-import type { EdgeRef, ShapeNode, GroupNode, Doc, ParamValue, FilletFeature, FilletEdges } from '../../model/types'
+import type { EdgeRef, ShapeNode, GroupNode, Doc, ParamValue, FilletFeature, FilletEdges, ShellSpec } from '../../model/types'
 import './panels.css'
 
 // Collect all descendant shape ids from a group (recursive).
@@ -268,6 +268,9 @@ function ShapeInspector({
 
       {/* B-rep edge fillets */}
       <FilletsSection node={node} />
+
+      {/* Shell / hollow */}
+      <ShellSection node={node} ids={[node.id]} />
 
       {/* Other shape-specific params */}
       {regularParams.length > 0 && (
@@ -576,6 +579,112 @@ function FilletsSection({ node }: { node: ShapeNode | GroupNode }) {
   )
 }
 
+// ── Shell (hollow) section ─────────────────────────────────────────
+// Applies node.shell (ShellSpec) via the store's setShell action (one undo
+// step). Works for a single node or a multi-selection. Disabled with a
+// tooltip when the node is a hole.
+
+const OPEN_OPTIONS: Array<{ key: ShellSpec['open']; label: string }> = [
+  { key: 'none', label: 'None' },
+  { key: 'top', label: 'Top' },
+  { key: 'bottom', label: 'Bottom' },
+]
+
+function ShellSection({ node, ids }: { node: { id: string; hole?: boolean }; ids: string[] }) {
+  const setShell = useStore((s) => s.setShell)
+  const shell = (node as { shell?: ShellSpec }).shell
+  const hollow = !!shell
+  const isHole = !!node.hole
+  const thickness = shell?.thickness ?? 2
+  const open = shell?.open ?? 'none'
+
+  const apply = useCallback((patch: Partial<ShellSpec> | null) => {
+    if (patch === null) {
+      setShell(ids, undefined)
+      return
+    }
+    const next: ShellSpec = { thickness: 2, open: 'none', ...patch }
+    setShell(ids, next)
+  }, [ids, setShell])
+
+  if (isHole) {
+    return (
+      <div className="bf-section" data-bf="shell" title="Shell isn't available for holes">
+        <div className="bf-section-header">SHELL</div>
+        <div style={{ fontSize: 11, color: '#a0aec0', padding: '2px 0' }}>
+          Shell isn't available for holes
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="bf-section" data-bf="shell">
+      <div className="bf-section-header">SHELL</div>
+
+      {/* Hollow toggle */}
+      <div className="bf-field">
+        <span className="bf-field-label">Hollow</span>
+        <input
+          type="checkbox"
+          data-bf="shell-hollow"
+          checked={hollow}
+          onChange={(e) => {
+            if (e.target.checked) apply({ thickness: 2, open: 'none' })
+            else apply(null)
+          }}
+        />
+      </div>
+
+      {hollow && (
+        <>
+          {/* Wall thickness */}
+          <div className="bf-field">
+            <span className="bf-field-label">Wall</span>
+            <input
+              className="bf-input bf-input-sm"
+              type="number"
+              data-bf="shell-thickness"
+              min={0.4}
+              step={0.1}
+              value={thickness}
+              onChange={(e) => {
+                const v = parseFloat(e.target.value)
+                if (isFinite(v) && v >= 0.4) apply({ thickness: v, open })
+              }}
+            />
+            <span className="bf-input-unit">mm</span>
+          </div>
+
+          {/* Open: None / Top / Bottom segmented */}
+          <div className="bf-field">
+            <span className="bf-field-label">Open</span>
+            <div style={{ display: 'flex', gap: 4 }}>
+              {OPEN_OPTIONS.map((o) => (
+                <button
+                  key={o.key}
+                  className="bf-btn"
+                  data-bf={`shell-open-${o.key}`}
+                  style={{
+                    flex: 1,
+                    fontSize: 10,
+                    opacity: open === o.key ? 1 : 0.55,
+                    background: open === o.key ? '#1e88ff' : undefined,
+                    color: open === o.key ? '#fff' : undefined,
+                  }}
+                  onClick={() => apply({ thickness, open: o.key })}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 // ── Group Inspector ────────────────────────────────────────────────
 
 function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number }) {
@@ -715,6 +824,9 @@ function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number 
 
       {/* B-rep edge fillets (work on the group's combined boolean geometry) */}
       <FilletsSection node={node} />
+
+      {/* Shell / hollow */}
+      <ShellSection node={node} ids={[node.id]} />
 
       <div className="bf-section">
         <button className="bf-btn bf-btn-danger" style={{ width: '100%' }} onClick={ungroup}>
@@ -907,6 +1019,9 @@ function MultiInspector({
       <div className="bf-section">
         <button className="bf-btn" style={{ width: '100%' }} onClick={handleDrop}>Drop to Workplane</button>
       </div>
+
+      {/* Shell / hollow — applies to every selected node */}
+      <ShellSection node={{ id: ids[0], hole: ids.every((i) => doc.nodes[i]?.hole) }} ids={ids} />
     </div>
   )
 }

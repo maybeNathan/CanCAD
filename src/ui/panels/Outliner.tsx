@@ -126,6 +126,14 @@ export default function Outliner() {
           ) : (
             <span className="bf-name" title={node.name}>{node.name}</span>
           )}
+          {node.shell && (
+            <span
+              className="bf-shell-badge"
+              title={`Shell: ${node.shell.thickness} mm wall, open ${node.shell.open}`}
+            >
+              ⌷ {node.shell.thickness} mm
+            </span>
+          )}
           <button
             className="bf-icon-btn"
             onClick={(e) => { e.stopPropagation(); toggleHidden(id) }}

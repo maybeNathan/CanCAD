@@ -11,6 +11,7 @@ import type {
   ParamValue,
   ShapeKind,
   ShapeNode,
+  ShellSpec,
   Vec3,
 } from './types'
 import { newId } from './ids'
@@ -487,6 +488,23 @@ export function setHole(doc: Doc, ids: string[], hole: boolean): Doc {
   for (const id of ids) {
     const n = d.nodes[id]
     if (n) n.hole = hole
+  }
+  return d
+}
+
+// Sets (or clears with `undefined`) the shell/hollow spec on the given nodes.
+// Applied in local frame after fillets; see ShellSpec in types.ts.
+export function setShell(doc: Doc, ids: string[], spec: ShellSpec | undefined): Doc {
+  const touched = new Set(ids)
+  const d = shallowCopy(doc, touched)
+  for (const id of ids) {
+    const n = d.nodes[id]
+    if (!n) continue
+    if (spec === undefined) {
+      if ('shell' in n) delete (n as { shell?: unknown }).shell
+    } else {
+      n.shell = { thickness: spec.thickness, open: spec.open }
+    }
   }
   return d
 }

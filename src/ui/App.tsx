@@ -17,6 +17,7 @@ import { ShortcutHelp } from './ShortcutHelp'
 import { Dashboard } from './Dashboard'
 import { loadDesign, setLastOpened } from '../io/autosave'
 import { newDesignId, setCurrentDesignId } from '../io/designId'
+import { worldBBox } from '../geometry/evaluate'
 
 // Expose for automated testing (harmless in all builds).
 // placeNewShape is bound to the live viewport scene here; Viewport registers
@@ -29,6 +30,11 @@ setBrepApi(createBrepApi())
   store: useStore,
   getState,
   getWasm,
+  // World-space bounding box of a node (for e2e assertions on placement).
+  worldBBox: (id: string) => {
+    const s = getState()
+    return worldBBox(s.doc, id)
+  },
   // Inject a fake / real B-rep implementation (tests / e2e).
   setBrepApi,
   // Bound lazily by Viewport on mount (scene not available at module load).
@@ -83,21 +89,21 @@ function App() {
     return () => { delete (window as any).__bf.openDashboard }
   }, [])
 
-  const openDesign = useCallback((id: string) => {
-    const saved = loadDesign(id)
+  const openDesign = useCallback(async (id: string) => {
+    const saved = await loadDesign(id)
     if (saved) {
       getState().loadDoc(saved)
       setCurrentDesignId(id)
-      setLastOpened(id)
+      await setLastOpened(id)
     }
     setDashboardOpen(false)
   }, [])
 
-  const newDesign = useCallback(() => {
+  const newDesign = useCallback(async () => {
     const id = newDesignId()
     setCurrentDesignId(id)
     getState().newDoc()
-    setLastOpened(id)
+    await setLastOpened(id)
     setDashboardOpen(false)
   }, [])
 

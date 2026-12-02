@@ -1,6 +1,6 @@
 // BoolForge v2 zustand store: doc, selection, clipboard, undo/redo history.
 import { create } from 'zustand'
-import type { Doc, DocNode, DocSettings, Vec3 } from './types'
+import type { Doc, DocNode, DocSettings, ShellSpec, Vec3 } from './types'
 import { emptyDoc } from './types'
 import {
   alignNodes,
@@ -16,6 +16,7 @@ import {
   repeatDuplicate,
   scaleNodes,
   setHole,
+  setShell as opSetShell,
   ungroupNode,
   updateNode as opUpdateNode,
   type AddShapeInit,
@@ -83,6 +84,7 @@ export interface StoreState {
   group: () => void
   ungroup: () => void
   setHole: (hole: boolean) => void
+  setShell: (ids: string[], spec: ShellSpec | undefined) => void
   mirror: (axis: 0 | 1 | 2) => void
   align: (axis: 0 | 1 | 2, mode: 'min' | 'center' | 'max', bboxes: Record<string, BBox>) => void
   distribute: (axis: 0 | 1 | 2, mode: 'centers' | 'gaps', bboxes: Record<string, BBox>) => void
@@ -244,6 +246,13 @@ export const useStore = create<StoreState>((set, get) => {
       const ids = [...get().selection]
       if (ids.length === 0) return
       mutate((doc) => setHole(doc, ids, hole))
+      set({ lastDuplicate: null })
+    },
+
+    setShell: (ids, spec) => {
+      const list = ids.length > 0 ? [...ids] : [...get().selection]
+      if (list.length === 0) return
+      mutate((doc) => opSetShell(doc, list, spec))
       set({ lastDuplicate: null })
     },
 

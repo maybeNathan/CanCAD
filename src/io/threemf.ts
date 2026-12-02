@@ -56,14 +56,20 @@ const RELS_XML = [
 function build3MFModel(mesh: TriMesh, name: string): string {
   const triCount = mesh.indices.length / 3
 
-  // Build <triangle> elements.
+  // Build <vertex> and <triangle> elements.
+  const vertices: string[] = []
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    vertices.push(
+      `      <vertex x="${mesh.positions[i]}" y="${mesh.positions[i + 1]}" z="${mesh.positions[i + 2]}"/>`,
+    )
+  }
   const triangles: string[] = []
   for (let t = 0; t < triCount; t++) {
     const i0 = mesh.indices[t * 3]
     const i1 = mesh.indices[t * 3 + 1]
     const i2 = mesh.indices[t * 3 + 2]
     triangles.push(
-      `    <triangle vertexIds="${i0} ${i1} ${i2}"/>`,
+      `      <triangle vertexIds="${i0} ${i1} ${i2}"/>`,
     )
   }
 
@@ -73,6 +79,7 @@ function build3MFModel(mesh: TriMesh, name: string): string {
     '  <resources>',
     `    <object id="0" type="model" name="${escapeXml(name)}" buildId="0">`,
     '      <mesh>',
+    ...vertices,
     ...triangles,
     '      </mesh>',
     '    </object>',
@@ -132,6 +139,12 @@ function cssTo3mfColor(css: string): string {
  */
 function buildMeshXML(mesh: TriMesh): string {
   const triCount = mesh.indices.length / 3
+  const vertices: string[] = []
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    vertices.push(
+      `      <vertex x="${mesh.positions[i]}" y="${mesh.positions[i + 1]}" z="${mesh.positions[i + 2]}"/>`,
+    )
+  }
   const triangles: string[] = []
   for (let t = 0; t < triCount; t++) {
     const i0 = mesh.indices[t * 3]
@@ -141,7 +154,7 @@ function buildMeshXML(mesh: TriMesh): string {
       `      <triangle vertexIds="${i0} ${i1} ${i2}"/>`,
     )
   }
-  return triangles.join('\n')
+  return vertices.concat(triangles).join('\n')
 }
 
 /**
@@ -221,4 +234,186 @@ export function export3MFColored(doc: Doc, ids?: string[]): Uint8Array {
     { name: '3D/3dmodel.model', data: stringToBytes(xml) },
   ]
   return writeZip(zipEntries)
+}
+
+// ── 3MF import: ZIP (STORE + DEFLATE) reader + model XML parser ─────────────
+// A 3MF is an OPC package (ZIP). Entries may be STORED (method 0) or DEFLATEd
+// (method 8). DEFLATE payloads are decoded with the standard
+// DecompressionStream('deflate-raw') API; node >= 18 and all modern browsers
+// provide it. Only the XML part(s) are parsed; media/rels are skipped.
+
+export interface Parsed3MFObj {
+  /** Object name from <object name="..."> (may be empty). */
+  name: string
+  positions: number[] // flat xyz
+  indices: number[] // triangle vertex ids
+}
+
+/**
+ * Parse a 3MF ArrayBuffer into one mesh per <object> (in build order).
+ * Vertices are indexed in object-local frame; the <build><item transform>
+ * (3MF 4×4 row-major: [m0 m1 m2 tx, ...]) is applied so the returned meshes
+ * sit where they appear in the package.
+ */
+export async function parse3MF(buf: ArrayBuffer): Promise<Parsed3MFObj[]> {
+  const bytes = new Uint8Array(buf)
+  const view = new DataView(buf)
+
+  // ── Locate the End of Central Directory record (scan from the end). ──
+  let eocd = -1
+  const minEnd = Math.max(0, bytes.length - 65557) // 22 + max comment
+  for (let i = bytes.length - 22; i >= minEnd; i--) {
+    if (
+      view.getUint32(i, true) === 0x06054b50
+    ) {
+      eocd = i
+      break
+    }
+  }
+  if (eocd < 0) throw new Error('Not a valid 3MF: ZIP end record not found')
+
+  const cdCount = view.getUint16(eocd + 10, true)
+  const cdOffset = view.getUint32(eocd + 16, true)
+
+  // ── Walk the central directory to get entry names + local headers. ──
+  const entries: Array<{ name: string; local: number }> = []
+  let p = cdOffset
+  for (let i = 0; i < cdCount; i++) {
+    if (view.getUint32(p, true) !== 0x02014b50) break
+    const method = view.getUint16(p + 10, true)
+    const cSize = view.getUint32(p + 20, true)
+    const uSize = view.getUint32(p + 24, true)
+    const nameLen = view.getUint16(p + 28, true)
+    const extraLen = view.getUint16(p + 30, true)
+    const commentLen = view.getUint16(p + 32, true)
+    const localOff = view.getUint32(p + 42, true)
+    const name = new TextDecoder().decode(bytes.subarray(p + 46, p + 46 + nameLen))
+    entries.push({ name, local: localOff })
+    // Sanity-check method is one we understand.
+    if (method !== 0 && method !== 8) {
+      throw new Error(`3MF entry "${name}" uses unsupported ZIP method ${method}`)
+    }
+    p += 46 + nameLen + extraLen + commentLen
+  }
+
+  // ── Find the model XML part (default: 3D/3dmodel.model). ──
+  const modelEntry =
+    entries.find((e) => e.name === '3D/3dmodel.model') ??
+    entries.find((e) => /\.model$/i.test(e.name))
+  if (!modelEntry) throw new Error('3MF has no 3D model part')
+
+  // Read its local header to get the data range.
+  const lp = modelEntry.local
+  const lMethod = view.getUint16(lp + 8, true)
+  const lCSize = view.getUint32(lp + 18, true)
+  const lNameLen = view.getUint16(lp + 26, true)
+  const lExtraLen = view.getUint16(lp + 28, true)
+  const dataStart = lp + 30 + lNameLen + lExtraLen
+  const rawData = bytes.slice(dataStart, dataStart + lCSize)
+
+  let xmlText: string
+  if (lMethod === 0) {
+    xmlText = new TextDecoder().decode(rawData)
+  } else if (lMethod === 8) {
+    if (typeof (globalThis as any).DecompressionStream === 'undefined') {
+      throw new Error('DEFLATE 3MF requires DecompressionStream (not available here)')
+    }
+    const ds = new (globalThis as any).DecompressionStream('deflate-raw')
+    const stream = new Blob([rawData]).stream().pipeThrough(ds)
+    const decompressed = await new Response(stream).arrayBuffer()
+    xmlText = new TextDecoder().decode(decompressed)
+  } else {
+    throw new Error(`3MF model entry uses unsupported ZIP method ${lMethod}`)
+  }
+
+  // ── Parse the XML (regex-based; 3MF parts are flat and well-formed). ──
+  // Objects: <object id="N" ...> ... <mesh> <vertex x=".." y=".." z=".."/> <triangle vertexIds="a b c"/> ... </mesh> </object>
+  // Build items: <item objectId="N" transform="12 numbers"/> in document order.
+  const objRegex = /<object\s+([^>]*)>([\s\S]*?)<\/object>/g
+  const vertexRegex = /<vertex\s+([^>]*?)\/>/g
+  const triRegex = /<triangle\s+([^>]*?)\/>/g
+  const itemRegex = /<item\s+([^>]*?)\/?>/g
+
+  interface ObjData {
+    id: string
+    name: string
+    positions: number[]
+    indices: number[]
+  }
+  const objs: ObjData[] = []
+  let m: RegExpExecArray | null
+  while ((m = objRegex.exec(xmlText)) !== null) {
+    const attrs = parseAttrs(m[1])
+    const body = m[2]
+    const positions: number[] = []
+    const indices: number[] = []
+    let v: RegExpExecArray | null
+    while ((v = vertexRegex.exec(body)) !== null) {
+      const va = parseAttrs(v[1])
+      const x = parseFloat(va.x ?? '0')
+      const y = parseFloat(va.y ?? '0')
+      const z = parseFloat(va.z ?? '0')
+      positions.push(x, y, z)
+    }
+    let t: RegExpExecArray | null
+    while ((t = triRegex.exec(body)) !== null) {
+      const ta = parseAttrs(t[1])
+      const ids = (ta.vertexIds ?? '').split(/\s+/).filter((s) => s.length > 0).map(Number)
+      if (ids.length === 3) indices.push(ids[0], ids[1], ids[2])
+    }
+    objs.push({ id: attrs.id ?? String(objs.length), name: attrs.name ?? '', positions, indices })
+  }
+
+  // Build order.
+  const items: Array<{ objectId: string; transform: number[] | null }> = []
+  while ((m = itemRegex.exec(xmlText)) !== null) {
+    const attrs = parseAttrs(m[1])
+    const transform = attrs.transform
+      ? attrs.transform.split(/\s+/).map(Number).filter((n) => !Number.isNaN(n))
+      : null
+    items.push({ objectId: attrs.objectId ?? '', transform })
+  }
+
+  // Apply each build item's transform (4×4 row-major).
+  const result: Parsed3MFObj[] = []
+  for (const item of items) {
+    const obj = objs.find((o) => o.id === item.objectId)
+    if (!obj || obj.positions.length === 0) continue
+    let positions = obj.positions
+    if (item.transform && item.transform.length === 12) {
+      const [m0, m1, m2, tx, m4, m5, m6, ty, m8, m9, m10, tz] = item.transform
+      positions = []
+      for (let i = 0; i < obj.positions.length; i += 3) {
+        const x = obj.positions[i]
+        const y = obj.positions[i + 1]
+        const z = obj.positions[i + 2]
+        positions.push(
+          m0 * x + m1 * y + m2 * z + tx,
+          m4 * x + m5 * y + m6 * z + ty,
+          m8 * x + m9 * y + m10 * z + tz,
+        )
+      }
+    }
+    result.push({ name: obj.name, positions, indices: obj.indices })
+  }
+
+  // If the file has objects but no build items (rare), return them as-is.
+  if (result.length === 0 && objs.length > 0) {
+    for (const o of objs) {
+      if (o.positions.length === 0) continue
+      result.push({ name: o.name, positions: o.positions, indices: o.indices })
+    }
+  }
+
+  return result
+}
+
+function parseAttrs(str: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  let m: RegExpExecArray | null
+  const re = /([a-zA-Z0-9:]+)\s*=\s*"([^"]*)"/g
+  while ((m = re.exec(str)) !== null) {
+    out[m[1]] = m[2]
+  }
+  return out
 }

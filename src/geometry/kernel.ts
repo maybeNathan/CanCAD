@@ -15,7 +15,8 @@ let resolvedWasm: any = null
 export async function initKernel(): Promise<any> {
   if (!wasmPromise) {
     wasmPromise = (async () => {
-      const isBrowser = typeof window !== 'undefined'
+      // Browser main thread OR a web worker (shell worker): Vite serves the .wasm at wasmUrl.
+      const isBrowser = typeof window !== 'undefined' || typeof (globalThis as any).WorkerGlobalScope !== 'undefined'
       const wasm = isBrowser ? await Module({ locateFile: () => wasmUrl }) : await Module()
       wasm.setup()
       resolvedWasm = wasm

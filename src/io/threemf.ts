@@ -56,14 +56,20 @@ const RELS_XML = [
 function build3MFModel(mesh: TriMesh, name: string): string {
   const triCount = mesh.indices.length / 3
 
-  // Build <triangle> elements.
+  // Build <vertex> and <triangle> elements.
+  const vertices: string[] = []
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    vertices.push(
+      `      <vertex x="${mesh.positions[i]}" y="${mesh.positions[i + 1]}" z="${mesh.positions[i + 2]}"/>`,
+    )
+  }
   const triangles: string[] = []
   for (let t = 0; t < triCount; t++) {
     const i0 = mesh.indices[t * 3]
     const i1 = mesh.indices[t * 3 + 1]
     const i2 = mesh.indices[t * 3 + 2]
     triangles.push(
-      `    <triangle vertexIds="${i0} ${i1} ${i2}"/>`,
+      `      <triangle vertexIds="${i0} ${i1} ${i2}"/>`,
     )
   }
 
@@ -73,6 +79,7 @@ function build3MFModel(mesh: TriMesh, name: string): string {
     '  <resources>',
     `    <object id="0" type="model" name="${escapeXml(name)}" buildId="0">`,
     '      <mesh>',
+    ...vertices,
     ...triangles,
     '      </mesh>',
     '    </object>',
@@ -132,6 +139,12 @@ function cssTo3mfColor(css: string): string {
  */
 function buildMeshXML(mesh: TriMesh): string {
   const triCount = mesh.indices.length / 3
+  const vertices: string[] = []
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    vertices.push(
+      `      <vertex x="${mesh.positions[i]}" y="${mesh.positions[i + 1]}" z="${mesh.positions[i + 2]}"/>`,
+    )
+  }
   const triangles: string[] = []
   for (let t = 0; t < triCount; t++) {
     const i0 = mesh.indices[t * 3]
@@ -141,7 +154,7 @@ function buildMeshXML(mesh: TriMesh): string {
       `      <triangle vertexIds="${i0} ${i1} ${i2}"/>`,
     )
   }
-  return triangles.join('\n')
+  return vertices.concat(triangles).join('\n')
 }
 
 /**

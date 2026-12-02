@@ -66,29 +66,21 @@ export function clearEvalCache(): void {
   cache.clear()
 }
 
-// Content hash of a node: JSON of itself, and for groups the recursive hashes
-// of its children (ids only, not parentId, so reparenting inside the same
-// group content still hits the cache).
+// Content hash of a node's LOCAL geometry. The node's own placement / name / color / lock don't
+// change its local-frame geometry, so they're excluded — dragging a part (or renaming it) must not
+// rebuild expensive geometry (shells, repaired STLs, B-rep meshes). For groups, each child's
+// placement and hole/hidden flags DO matter and are included alongside the child's own hash.
 function nodeHash(node: DocNode, doc: Doc): string {
   if (node.type === 'shape') {
-    return JSON.stringify(node)
+    const { transform: _t, name: _n, color: _c, locked: _l, parentId: _p, hidden: _h, hole: _o, ...geo } = node as ShapeNode
+    return JSON.stringify(geo)
   }
   const group = node as GroupNode
-  const childHashes = group.children
-    .map((cid) => (doc.nodes[cid] ? nodeHash(doc.nodes[cid], doc) : null))
-    .filter((h): h is string => h !== null)
-  const base = {
-    type: node.type,
-    transform: node.transform,
-    name: node.name,
-    color: node.color,
-    hole: node.hole,
-    hidden: node.hidden,
-    fillets: node.fillets, // group-level fillets change the group's geometry
-    shell: node.shell,
-    children: childHashes,
-  }
-  return JSON.stringify(base)
+  const children = group.children
+    .map((cid) => doc.nodes[cid])
+    .filter((c): c is DocNode => !!c)
+    .map((c) => ({ t: c.transform, hole: c.hole, hidden: c.hidden, g: nodeHash(c, doc) }))
+  return JSON.stringify({ type: 'group', fillets: node.fillets, shell: node.shell, children })
 }
 
 // ---------- Evaluate ----------

@@ -133,3 +133,20 @@ describe('cylinder legacy bevel param (backward compat, never tested before)', (
     plain.delete(); bev.delete()
   })
 })
+
+import { evaluateLocal } from '../src/geometry/evaluate'
+describe('shell via evaluate', () => {
+  it('a shelled box is hollow, and moving/renaming it does NOT rebuild the local geometry', () => {
+    clearEvalCache()
+    let doc = emptyDoc()
+    const a = addShape(doc, { kind: 'box', size: [40, 40, 40], params: {}, color: '#f00' }); doc = a.doc
+    doc = updateNode(doc, a.id, { shell: { thickness: 2, open: 'top' } } as any)
+    const local = evaluateLocal(doc, a.id)
+    const v = local.volume()
+    expect(v).toBeLessThan(40 ** 3 * 0.4)
+    const moved = updateNode(doc, a.id, { name: 'cup', transform: { position: [30, 5, 0], rotation: [0, 0, 45] } } as any)
+    expect(evaluateLocal(moved, a.id)).toBe(local) // same cached object
+    const thicker = updateNode(doc, a.id, { shell: { thickness: 4, open: 'top' } } as any)
+    expect(evaluateLocal(thicker, a.id).volume()).toBeGreaterThan(v + 1000) // (rebuild frees the old cached object)
+  })
+})

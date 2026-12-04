@@ -9,6 +9,7 @@
 // Handles are screen-constant (~9 px spheres scaled per frame), rendered on top
 // (depthTest false, high renderOrder), and hit-tested by screen distance before
 // mesh picking (registered on pointerdown with capture=true).
+import { isCameraDrag } from './scene'
 import * as THREE from 'three'
 import { useStore, getState } from '../model/store'
 import { eulerToQuat, quatToEuler, scaleNodes } from '../model/ops'
@@ -934,6 +935,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
   // (handles always take priority over mesh picking / marquee).
   const onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0 || state.nodeId === '' || state.started) return
+    if (isCameraDrag(e)) return // Ctrl-drag = camera
     // Yield to the Workplane tool (W): while it is active, face clicks set a
     // custom workplane instead of dragging handles.
     if ((window as any).__bf?.debugWorkplane?.()?.active) return

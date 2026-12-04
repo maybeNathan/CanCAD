@@ -30,8 +30,8 @@ const SHORTCUTS: Array<[string, string]> = [
 
 const MOUSE: Array<[string, string]> = [
   ['Left click', 'Select / drag object / marquee select'],
-  ['Right-drag', 'Orbit camera'],
-  ['Middle / Shift + Right', 'Pan'],
+  ['Right-drag / Ctrl + drag', 'Orbit camera'],
+  ['Middle / Shift + Right / Ctrl + Shift + drag', 'Pan'],
   ['Wheel', 'Zoom'],
 ]
 

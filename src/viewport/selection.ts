@@ -1,4 +1,5 @@
 // BoolForge viewport — pointer picking, marquee selection and workplane drag.
+import { isCameraDrag } from './scene'
 import * as THREE from 'three'
 import { useStore } from '../model/store'
 import { worldBBox } from '../geometry/evaluate'
@@ -247,6 +248,13 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
     // marquee are suspended (edgePick.ts owns the pointer via capture=true).
     if ((window as any).__bf?.debugEdgePick?.()?.active) return
     if (canvas.contains(e.target as Node) === false) return
+    if (isCameraDrag(e)) {
+      // Ctrl/⌘-drag orbits (scene.ts); a Ctrl/⌘-click without movement still toggles selection.
+      const hits = pickMeshes(e)
+      const id = hits[0]?.userData?.nodeId as string | undefined
+      ctrlClick = { x: e.clientX, y: e.clientY, nodeId: id ?? null }
+      return
+    }
     const toggle = e.shiftKey || e.ctrlKey || e.metaKey
     const hits = pickMeshes(e)
     const hit = hits.length > 0 ? hits[0] : null
@@ -318,7 +326,16 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
     controls.enabled = true
   }
 
+  let ctrlClick: { x: number; y: number; nodeId: string | null } | null = null
+
   const onPointerUp = (e: PointerEvent): void => {
+    if (ctrlClick) {
+      const c = ctrlClick
+      ctrlClick = null
+      if (c.nodeId && Math.hypot(e.clientX - c.x, e.clientY - c.y) <= DRAG_THRESHOLD) {
+        useStore.getState().toggleSelect(c.nodeId)
+      }
+    }
     const ds = dragState
     if (!ds) return
     dragState = null

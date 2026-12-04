@@ -8,6 +8,7 @@
 // New shapes (placeNewShape / drop) are placed on the active plane: position =
 // point on plane, rotation = eulerForNormal(normal, xAxis) so local +Z follows
 // the plane normal and local +X follows the plane xAxis.
+import { isCameraDrag } from './scene'
 import * as THREE from 'three'
 import { useStore } from '../model/store'
 import { worldBBox } from '../geometry/evaluate'
@@ -222,6 +223,7 @@ export function createWorkplane(scene: ViewportScene): ViewportWorkplane {
 
   const onPointerDown = (e: PointerEvent): void => {
     if (!active || e.button !== 0) return
+    if (isCameraDrag(e)) return // Ctrl-drag = camera
     downPos = { x: e.clientX, y: e.clientY }
     // Block selection / gizmo handling for this click.
     e.stopImmediatePropagation()

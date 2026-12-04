@@ -6,6 +6,7 @@
 // edges, plus editable W/D/H labels. Clicking a distance label opens an inline
 // input: Enter moves (X/Y) or resizes (W/D/H) the object to that exact value.
 // Escape or clicking the Ruler button again removes the ruler.
+import { isCameraDrag } from './scene'
 import * as THREE from 'three'
 import { useStore } from '../model/store'
 import { worldBBox } from '../geometry/evaluate'
@@ -204,6 +205,7 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
 
   const onPointerDown = (e: PointerEvent): void => {
     if (!active || e.button !== 0) return
+    if (isCameraDrag(e)) return // Ctrl-drag = camera
     // If editing a label, let the input handle it.
     if (document.activeElement === inputEl) return
     downPos = { x: e.clientX, y: e.clientY }

@@ -7,6 +7,7 @@
 // (#1e88ff) and toggles its selection on click (selected = orange #ff8a00).
 // Escape cancels. While active, normal selection / handles / drag are
 // suspended (handles yield like they do for the workplane tool).
+import { isCameraDrag } from './scene'
 import * as THREE from 'three'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry'
@@ -257,6 +258,7 @@ export function createEdgePick(scene: ViewportScene): EdgePick {
 
   const onPointerDown = (e: PointerEvent): void => {
     if (!state || e.button !== 0) return
+    if (isCameraDrag(e)) return // Ctrl-drag = camera
     if (canvas.contains(e.target as Node) === false) return
     const idx = hitTest(e)
     if (idx >= 0) {

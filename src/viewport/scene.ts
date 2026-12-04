@@ -3,6 +3,11 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls'
 import type { DocSettings } from '../model/types'
 
+/** Ctrl/⌘ + left-drag is a camera drag (orbit; + Shift = pan) — tools and picking must yield. */
+export function isCameraDrag(e: { button: number; ctrlKey: boolean; metaKey: boolean }): boolean {
+  return e.button === 0 && (e.ctrlKey || e.metaKey)
+}
+
 export type ViewName = 'home' | 'top' | 'front' | 'right' | 'left' | 'back' | 'bottom'
 
 // Tinkercad-like light theme.
@@ -178,6 +183,19 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
   }
   canvas.addEventListener('mousedown', onControlsMouseDown)
   window.addEventListener('mouseup', onControlsMouseUp)
+
+  // Ctrl/⌘ + left-drag orbits, Ctrl/⌘ + Shift + left-drag pans. OrbitControls swaps ROTATE↔PAN
+  // whenever Ctrl/⌘/Shift is held, so map LEFT to the opposite of what we want. Capture phase so
+  // the mapping is set before OrbitControls' own pointerdown (same target, non-capture) reads it.
+  const onCtrlPointerDown = (e: PointerEvent): void => {
+    if (e.button !== 0) return
+    ;(controls.mouseButtons as any).LEFT = isCameraDrag(e) ? (e.shiftKey ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN) : -1
+  }
+  const onCtrlPointerUp = (e: PointerEvent): void => {
+    if (e.button === 0) (controls.mouseButtons as any).LEFT = -1
+  }
+  canvas.addEventListener('pointerdown', onCtrlPointerDown, true)
+  window.addEventListener('pointerup', onCtrlPointerUp)
 
   // Lights: hemisphere + directional key + soft fill.
   const hemi = new THREE.HemisphereLight(0xffffff, 0xbcc6d0, 1.0)
@@ -417,6 +435,8 @@ export function createViewportScene(container: HTMLElement, settings: DocSetting
     ro.disconnect()
     canvas.removeEventListener('mousedown', onControlsMouseDown)
     window.removeEventListener('mouseup', onControlsMouseUp)
+    canvas.removeEventListener('pointerdown', onCtrlPointerDown, true)
+    window.removeEventListener('pointerup', onCtrlPointerUp)
     controls.removeEventListener('change', requestRender)
     controls.dispose()
     renderer.dispose()

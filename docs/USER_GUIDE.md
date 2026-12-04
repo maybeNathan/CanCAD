@@ -126,8 +126,9 @@ The **Ruler tool** lets you measure distances between points in the scene. Activ
 
 ## View Controls
 
-- **Right-drag**: orbit camera around the scene center.
-- **Middle-click or Shift+right-drag**: pan.
+- **Right-drag** or **Ctrl+left-drag**: orbit camera around the scene center.
+- **Middle-click**, **Shift+right-drag** or **Ctrl+Shift+left-drag**: pan.
+- **Ctrl+click** (no drag) still adds/removes a part from the selection.
 - **Scroll wheel**: zoom.
 - **F**: frame the selection (or fit to all if nothing is selected).
 - **O**: toggle between perspective and orthographic projection.
@@ -206,6 +207,6 @@ BoolForge autosaves your current design in the browser (IndexedDB, so designs wi
 | Action | Control |
 |--------|---------|
 | Select / drag / marquee select | Left click |
-| Orbit camera | Right-drag |
-| Pan | Middle-click or Shift+Right-drag |
+| Orbit camera | Right-drag or Ctrl+drag |
+| Pan | Middle-click, Shift+Right-drag or Ctrl+Shift+drag |
 | Zoom | Scroll wheel |

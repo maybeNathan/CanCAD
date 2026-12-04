@@ -37,12 +37,12 @@ export default async (page) => {
   const labels = await page.evaluate(() => window.__bf.debugRuler().labels);
   log.push(`labels: ${JSON.stringify(labels)}`);
   if (!labels.x || !labels.y) throw new Error(`X/Y distance labels missing: ${JSON.stringify(labels)}`);
-  // Box centered at origin (footprint ±10) on a 200 mm canvas → 100 mm from each edge.
+  // Box centered at origin (footprint ±10) on a 200 mm canvas → 90 mm from each edge to the nearest face (Tinkercad measures to the bbox edge).
   const xVal = parseFloat(labels.x.replace('X ', ''));
   const yVal = parseFloat(labels.y.replace('Y ', ''));
   log.push(`X distance=${xVal} Y distance=${yVal}`);
-  if (!near(xVal, 100, 0.5)) throw new Error(`X distance ${xVal}, expected ≈100`);
-  if (!near(yVal, 100, 0.5)) throw new Error(`Y distance ${yVal}, expected ≈100`);
+  if (!near(xVal, 90, 0.5)) throw new Error(`X distance ${xVal}, expected ≈90`);
+  if (!near(yVal, 90, 0.5)) throw new Error(`Y distance ${yVal}, expected ≈90`);
 
   // ── Edit the X distance to 130 ─────────────────────────────────────
   await page.evaluate(() => {

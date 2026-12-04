@@ -70,7 +70,7 @@ export function clampCanvasDim(v: number): number {
 }
 
 interface RulerLine {
-  line: THREE.Line
+  line: THREE.Mesh
   positions: THREE.BufferAttribute
   visible: boolean
   worldA: THREE.Vector3
@@ -78,26 +78,48 @@ interface RulerLine {
   update(): void
 }
 
+/** A dimension line drawn as a flat ribbon in the XY plane (WebGL lines are always 1 px, which
+ *  vanished against the grid), with small perpendicular end caps. */
+const DIM_LINE_WIDTH = 0.6 // mm
+const DIM_CAP = 2.5 // mm, half-length of the end caps
 function makeRulerLine(group: THREE.Group, color: number, opacity: number, renderOrder: number): RulerLine {
   const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3))
-  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false })
-  const line = new THREE.Line(geo, mat)
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 3), 3))
+  geo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11])
+  const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false, side: THREE.DoubleSide })
+  const line = new THREE.Mesh(geo, mat)
   line.renderOrder = renderOrder
   line.raycast = () => {}
   line.visible = false
   group.add(line)
+  const positions = geo.getAttribute('position') as THREE.BufferAttribute
   return {
     line,
-    positions: geo.getAttribute('position') as THREE.BufferAttribute,
+    positions,
     visible: false,
     worldA: new THREE.Vector3(),
     worldB: new THREE.Vector3(),
     update(): void {
+      line.visible = this.visible
       if (!this.visible) return
-      this.positions.setXYZ(0, this.worldA.x, this.worldA.y, this.worldA.z)
-      this.positions.setXYZ(1, this.worldB.x, this.worldB.y, this.worldB.z)
-      this.positions.needsUpdate = true
+      const A = this.worldA, B = this.worldB
+      const dir = new THREE.Vector3(B.x - A.x, B.y - A.y, 0)
+      if (dir.lengthSq() < 1e-12) { line.visible = false; return }
+      dir.normalize()
+      const n = new THREE.Vector3(-dir.y, dir.x, 0)
+      const quad = (i: number, p: THREE.Vector3, q: THREE.Vector3, half: number, across: THREE.Vector3) => {
+        positions.setXYZ(i, p.x + across.x * half, p.y + across.y * half, p.z)
+        positions.setXYZ(i + 1, q.x + across.x * half, q.y + across.y * half, q.z)
+        positions.setXYZ(i + 2, q.x - across.x * half, q.y - across.y * half, q.z)
+        positions.setXYZ(i + 3, p.x - across.x * half, p.y - across.y * half, p.z)
+      }
+      const w = DIM_LINE_WIDTH / 2
+      quad(0, A, B, w, n)
+      // end caps: short bars across the line at A and B
+      quad(4, A.clone().addScaledVector(n, -DIM_CAP), A.clone().addScaledVector(n, DIM_CAP), w, dir)
+      quad(8, B.clone().addScaledVector(n, -DIM_CAP), B.clone().addScaledVector(n, DIM_CAP), w, dir)
+      positions.needsUpdate = true
+      line.geometry.computeBoundingSphere()
     },
   }
 }
@@ -168,8 +190,8 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
   }
   let xTickPool: HTMLDivElement[] = []
   let yTickPool: HTMLDivElement[] = []
-  for (let i = 0; i < 40; i++) makeTickLabel()
-  for (let i = 0; i < 40; i++) makeTickLabel()
+  for (let i = 0; i < 50; i++) makeTickLabel()
+  for (let i = 0; i < 50; i++) makeTickLabel()
 
   const hideDimLabels = (): void => {
     for (const l of dimLabels) l.style.display = 'none'
@@ -193,11 +215,14 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
 
   const openInput = (label: HTMLDivElement, value: number, apply: (v: number) => void): void => {
     inputDiv.style.display = 'block'
-    inputDiv.style.left = `${label.offsetLeft - 34}px`
-    inputDiv.style.top = `${label.offsetTop + 14}px`
+    // Keep the editor inside the viewport: an input outside it makes focus() scroll the whole
+    // app container (overflow:hidden still scrolls programmatically) and the UI jumps.
+    const cw = container.clientWidth, ch = container.clientHeight
+    inputDiv.style.left = `${Math.max(4, Math.min(cw - 90, label.offsetLeft - 34))}px`
+    inputDiv.style.top = `${Math.max(4, Math.min(ch - 30, label.offsetTop + 14))}px`
     inputEl.value = String(Math.round(value * 100) / 100)
     inputApply = apply
-    inputEl.focus()
+    inputEl.focus({ preventScroll: true })
     inputEl.select()
   }
   const closeInput = (): void => {
@@ -292,7 +317,7 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
     }
     for (let i = 0; i < yTickPool.length; i++) hideLabel(yTickPool[i])
     yTickPool = []
-    for (let v = 0; v <= d + EPS; v += stepY) {
+    for (let v = stepY; v <= d + EPS; v += stepY) { // the corner's 0 is already on the X ruler
       if (yTickPool.length >= tickLabels.length / 2) break
       yTickPool.push(showTickLabel(v, new THREE.Vector3(-hw - TICK_LEN_MAJOR - 2, -hd + v, 0)))
     }
@@ -316,6 +341,10 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
     const store = useStore.getState()
     const sel = store.selection
     if (!visible || sel.length === 0) return
+    // Step aside while the workplane or fillet-edge tool owns clicks (labels are clickable and
+    // would cover the faces / edges being picked) — same as the resize handles do.
+    const bf = (window as any).__bf
+    if (bf?.debugWorkplane?.()?.active || bf?.debugEdgePick?.()?.active) return
 
     const doc = store.doc
     const box = new THREE.Box3()
@@ -344,33 +373,39 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
 
     // Blue dimension lines along the edges (clamped inside the canvas).
     if (Math.abs(distX) > 0.01) {
+      // From the LEFT edge across to the part's min-X face, at the part's centre Y (Tinkercad-style).
       const cx = THREE.MathUtils.clamp(minX, -hw, hw)
-      lineX.worldA.set(-hw, -hd, 0.05)
-      lineX.worldB.set(cx, -hd, 0.05)
+      const yAt = THREE.MathUtils.clamp((box.min.y + box.max.y) / 2, -hd, hd)
+      lineX.worldA.set(-hw, yAt, 0.05)
+      lineX.worldB.set(cx, yAt, 0.05)
       lineX.visible = true
       lineX.update()
-      showLabel(labelX, new THREE.Vector3((-hw + cx) / 2, -hd - 3, 0.05), `X ${fmt(distX)}`)
+      showLabel(labelX, new THREE.Vector3((-hw + cx) / 2, yAt, 0.05), `X ${fmt(distX)}`)
     }
     if (Math.abs(distY) > 0.01) {
+      // From the FRONT edge across to the part's min-Y face, at the part's centre X.
       const cy = THREE.MathUtils.clamp(minY, -hd, hd)
-      lineY.worldA.set(-hw, -hd, 0.05)
-      lineY.worldB.set(-hw, cy, 0.05)
+      const xAt = THREE.MathUtils.clamp((box.min.x + box.max.x) / 2, -hw, hw)
+      lineY.worldA.set(xAt, -hd, 0.05)
+      lineY.worldB.set(xAt, cy, 0.05)
       lineY.visible = true
       lineY.update()
-      showLabel(labelY, new THREE.Vector3(-hw - 3, (-hd + cy) / 2, 0.05), `Y ${fmt(distY)}`)
+      showLabel(labelY, new THREE.Vector3(xAt, (-hd + cy) / 2, 0.05), `Y ${fmt(distY)}`)
     }
 
     const bw = box.max.x - box.min.x
     const bd = box.max.y - box.min.y
     const bh = box.max.z - box.min.z
-    const centerW = new THREE.Vector3((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, zCenter)
-    const centerD = new THREE.Vector3((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2 + bd * 0.5 + 2, zCenter)
-    const centerH = new THREE.Vector3(box.min.x, box.min.y, zCenter)
+    // W/D/H labels sit OUTSIDE the part (next to the edge they measure), clear of the handles.
+    const pad = Math.max(4, 0.15 * Math.max(bw, bd))
+    const centerW = new THREE.Vector3((box.min.x + box.max.x) / 2, box.min.y - pad, box.min.z)
+    const centerD = new THREE.Vector3(box.max.x + pad, (box.min.y + box.max.y) / 2, box.min.z)
+    const centerH = new THREE.Vector3(box.min.x - pad * 0.7, box.min.y - pad * 0.7, zCenter)
     showLabel(labelW, centerW, `W ${fmt(bw)}`)
     showLabel(labelD, centerD, `D ${fmt(bd)}`)
     showLabel(labelH, centerH, `H ${fmt(bh)}`)
-
-    scene.requestRender()
+    // No requestRender() here: layoutLabels runs FROM the render-needed callback, and
+    // requestRender() calls those callbacks synchronously → infinite recursion.
   }
 
   // ---------- Label editing ----------

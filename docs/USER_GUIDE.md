@@ -120,9 +120,15 @@ box, cylinder, sphere, cone, torus, halfSphere, n-sided prism, star, heart, arro
 
 The **Workplane tool** lets you snap objects to the workplane (z = 0). Activate it by pressing **W** or clicking the Workplane button in the toolbar. When active, selected objects drop so their bottom sits flush on the workplane grid. Press **W** again or click the button to deactivate.
 
-## Ruler tool
+## Rulers
 
-The **Ruler tool** lets you measure distances between points in the scene. Activate it by pressing **R** or clicking the Ruler button in the toolbar. When active, click two points in the viewport to display the distance between them. Press **R** again or click the button to deactivate.
+Rulers sit along the edges of the canvas (workplane) at all times, Tinkercad-style: one along the **front edge** (measuring X) and one along the **left edge** (measuring Y). The origin is the **front-left corner** of the canvas (0, 0). Tick marks every 10 mm and labels every 50 mm (every 20 mm on small canvases) stay muted so they never shout.
+
+Select any part and blue dimension lines run from the edges to its bounding box, showing how far its nearest edges sit from the canvas border. **Click a blue number to type an exact distance** — Enter moves the part so its bounding-box edge lands exactly there; **W / D / H** labels do the same for the part's size (editable only when exactly one shape is selected; groups and multi-selections show them read-only). The rulers never block clicks: selection, dragging and camera orbit work normally. Press **R** or click the **Ruler** toolbar button to hide/show them (the button is highlighted while they are visible).
+
+## Canvas size
+
+The **Canvas** button in the toolbar (next to Snap) sets the workplane size (W × D in mm, 50–1000). Presets cover common printer beds: 200 × 200 (default), 256 × 256 (Bambu X1/P1), 180 × 180 (Bambu A1 mini), 250 × 210 (Prusa MK4), 220 × 220 (Ender 3) and 300 × 300. The grid and the rulers rebuild automatically when you change the size; the camera is left alone.
 
 ## View Controls
 
@@ -193,7 +199,7 @@ CanCAD autosaves your current design in the browser (IndexedDB, so designs with 
 | W | Workplane tool |
 | G | Gizmo: move |
 | E | Gizmo: rotate |
-| R | Ruler tool |
+| R | Show / hide rulers |
 | F | Frame selection (or home view) |
 | D | Drop to workplane |
 | Arrow keys | Nudge X/Y (Shift = 10×) |

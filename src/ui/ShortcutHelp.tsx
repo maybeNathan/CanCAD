@@ -19,7 +19,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ['W', 'Workplane tool'],
   ['G', 'Gizmo: move'],
   ['E', 'Gizmo: rotate'],
-  ['R', 'Ruler tool'],
+  ['R', 'Show / hide rulers'],
   ['F', 'Frame selection (or home view)'],
   ['D', 'Drop to workplane'],
   ['Arrow keys', 'Nudge X/Y (Shift = 10×)'],

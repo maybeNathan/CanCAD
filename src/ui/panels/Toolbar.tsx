@@ -47,6 +47,16 @@ interface ExampleEntry {
   file: string
 }
 
+// Canvas (workplane) presets — common 3D-printer bed sizes.
+const CANVAS_PRESETS: Array<{ label: string; w: number; d: number }> = [
+  { label: '200 × 200 (default)', w: 200, d: 200 },
+  { label: '256 × 256 (Bambu X1/P1)', w: 256, d: 256 },
+  { label: '180 × 180 (Bambu A1 mini)', w: 180, d: 180 },
+  { label: '250 × 210 (Prusa MK4)', w: 250, d: 210 },
+  { label: '220 × 220 (Ender 3)', w: 220, d: 220 },
+  { label: '300 × 300', w: 300, d: 300 },
+]
+
 export default function Toolbar() {
   const doc = useStore((s) => s.doc)
   const selection = useStore((s) => s.selection)
@@ -75,6 +85,7 @@ export default function Toolbar() {
   const [exportOpen, setExportOpen] = useState(false)
   const [openOpen, setOpenOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [canvasOpen, setCanvasOpen] = useState(false)
   const [examples, setExamples] = useState<ExampleEntry[] | null>(null)
 
   // Container-query responsive tiers:
@@ -110,20 +121,41 @@ export default function Toolbar() {
 
   const selLen = selection.length
 
+  const workplaneSize = useStore((s) => s.doc.settings.workplaneSize)
+  // Ruler visibility (UI preference, localStorage-backed; defaults to visible).
+  const [rulersVisible, setRulersVisible] = useState<boolean>(() => {
+    try {
+      return typeof localStorage === 'undefined' || localStorage.getItem('cancad:rulers') !== '0'
+    } catch {
+      return true
+    }
+  })
+
   // Close dropdowns when clicking anywhere else.
   useEffect(() => {
-    if (!exportOpen && !openOpen && !moreOpen) return
+    if (!exportOpen && !openOpen && !moreOpen && !canvasOpen) return
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node
       if (!(t instanceof HTMLElement) || !t.closest('.bf-dropdown-wrap')) {
         setExportOpen(false)
         setOpenOpen(false)
         setMoreOpen(false)
+        setCanvasOpen(false)
       }
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
-  }, [exportOpen, openOpen, moreOpen])
+  }, [exportOpen, openOpen, moreOpen, canvasOpen])
+
+  // Close the canvas popover on Escape.
+  useEffect(() => {
+    if (!canvasOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCanvasOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [canvasOpen])
 
   // ── File actions ──────────────────────────────────────────────────
 
@@ -708,15 +740,20 @@ export default function Toolbar() {
           label: 'Workplane',
           icon: ICONS.workplane,
         })}
-        {btn({
-          onClick: () => {
-            const cur = (window as any).__bf.debugRuler?.()?.active ?? false
-            ;(window as any).__bf.setRulerTool?.(!cur)
-          },
-          title: 'Ruler tool (R)',
-          label: 'Ruler',
-          icon: ICONS.ruler,
-        })}
+        <button
+          className={`bf-btn${rulersVisible ? ' bf-btn-accent' : ''}`}
+          onClick={() => {
+            const next = !rulersVisible
+            setRulersVisible(next)
+            ;(window as any).__bf.setRulerTool?.(next)
+          }}
+          title={rulersVisible ? 'Hide rulers (R)' : 'Show rulers (R)'}
+          aria-label="Ruler"
+          aria-pressed={rulersVisible}
+        >
+          {ICONS.ruler}
+          <span>Ruler</span>
+        </button>
       </div>
 
       <div className="bf-toolbar-sep" />
@@ -738,6 +775,69 @@ export default function Toolbar() {
             <option key={s} value={s}>{s}mm</option>
           ))}
         </select>
+
+        {/* Canvas size (workplane W × D) popover */}
+        <div className="bf-dropdown-wrap" style={{ position: 'relative' }}>
+          <button
+            className="bf-btn"
+            data-bf="canvas-btn"
+            onClick={() => { setCanvasOpen(!canvasOpen); setExportOpen(false); setOpenOpen(false); setMoreOpen(false) }}
+            title="Canvas size (workplane W × D)"
+            aria-label="Canvas size"
+          >
+            {ICONS.workplane}
+            <span>Canvas</span>
+            {ICONS.caretDown}
+          </button>
+          {canvasOpen && (
+            <div className="bf-dropdown" data-bf="canvas-size" style={{ left: 0, width: 240, padding: '10px 12px' }}>
+              <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#6b7785', marginBottom: 8 }}>
+                Canvas size (mm)
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
+                <label style={{ fontSize: 12, color: '#4a5568' }}>W
+                  <input
+                    type="number" min={50} max={1000} step={1}
+                    className="bf-input"
+                    style={{ width: 70, marginLeft: 4 }}
+                    value={workplaneSize[0]}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value)
+                      if (isFinite(v)) setSettings({ workplaneSize: [Math.round(Math.min(1000, Math.max(50, v))), workplaneSize[1]] })
+                    }}
+                  />
+                </label>
+                <label style={{ fontSize: 12, color: '#4a5568' }}>D
+                  <input
+                    type="number" min={50} max={1000} step={1}
+                    className="bf-input"
+                    style={{ width: 70, marginLeft: 4 }}
+                    value={workplaneSize[1]}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value)
+                      if (isFinite(v)) setSettings({ workplaneSize: [workplaneSize[0], Math.round(Math.min(1000, Math.max(50, v)))] })
+                    }}
+                  />
+                </label>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                {CANVAS_PRESETS.map((p) => {
+                  const active = p.w === workplaneSize[0] && p.d === workplaneSize[1]
+                  return (
+                    <button
+                      key={p.label}
+                      className={`bf-btn${active ? ' bf-btn-accent' : ''}`}
+                      style={{ width: '100%', justifyContent: 'flex-start', borderRadius: 3, padding: '5px 10px', border: active ? 'none' : '1px solid #eef1f5', background: active ? undefined : '#fff' }}
+                      onClick={() => setSettings({ workplaneSize: [p.w, p.d] })}
+                    >
+                      {p.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Spacer pushes help to the right */}

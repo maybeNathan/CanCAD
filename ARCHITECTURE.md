@@ -157,6 +157,18 @@ not retried until the part changes). `useShellStore` {version, pending, errors} 
 evaluate/sync fold `shell:version` into hashes of shelled subtrees. Export calls `settleAsyncGeometry(doc)` (fillets
 + shells) first. Without a runner (node/tests) shelling is synchronous. STEP export ignores shells (UI warns).
 
+## Rulers + Canvas size (src/viewport/ruler.ts)
+
+Rulers live on the canvas edges, Tinkercad-style: along the front edge (y = −D/2, X ruler) and the left
+edge (x = −W/2, Y ruler), origin at the front-left corner. Tick marks every 10 mm, DOM labels every
+50 mm (20 mm on sides ≤ 120 mm), rebuilt when `doc.settings.workplaneSize` changes and re-laid-out on
+every render (camera move). Selection shows blue dimension lines from the edges to the combined world
+bbox, with editable distance / W-D-H labels (inline number input; Enter applies via `updateNodes` /
+`updateNode` = one undo step). The rulers never capture canvas pointer events; visibility is a UI
+preference (`localStorage 'cancad:rulers'`, default visible) toggled by R / the toolbar button. The
+Toolbar's **Canvas** popover edits `workplaneSize` (W/D, 50–1000 mm) via `store.setSettings` — the grid
+rebuilds through `scene.setWorkplane` in sync.ts; the camera is left alone.
+
 ## STL / mesh import (src/geometry/meshRepair.ts)
 
 `repairToManifold`: as-is → tolerant weld (1e-4 × diagonal) + drop degenerate/duplicate/back-to-back

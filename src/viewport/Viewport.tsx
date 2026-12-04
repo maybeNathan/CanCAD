@@ -56,8 +56,7 @@ export default function Viewport() {
     // priority over handles and selection while active.
     const workplane = createWorkplane(scene)
     ;(scene as any).workplaneApi = workplane
-    // Ruler tool (R): registered after workplane with capture=true so it wins
-    // over selection/handles when placing the origin.
+    // Rulers (R): drawn along the canvas edges, never capture pointer events.
     const ruler = createRuler(scene)
     // Edge-pick tool (B-rep fillets): registered after ruler with capture=true
     // so it wins over selection/handles while active. Handles and selection

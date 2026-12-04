@@ -178,7 +178,8 @@ export function createKeyboard(scene: ViewportScene): ViewportKeyboard {
         break
       case 'r':
       case 'R':
-        ;(window as any).__bf.setRulerTool?.(!((window as any).__bf.debugRuler?.()?.active ?? false))
+        // Toggle ruler visibility (default visible; stored in localStorage).
+        ;(window as any).__bf.setRulerTool?.(!((window as any).__bf.debugRuler?.()?.active ?? true))
         break
     }
   }

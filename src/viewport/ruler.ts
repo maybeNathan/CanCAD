@@ -1,12 +1,20 @@
-// CanCAD viewport — Ruler tool (Tinkercad's ruler).
-// Active via the toolbar button or the R key (exposed as __bf.setRulerTool).
-// While active, the next click places the ruler ORIGIN on the workplane or on a
-// surface hit. Once placed, if exactly one object is selected we draw dimension
-// lines from the origin along world X and Y to the object's world-bbox nearest
-// edges, plus editable W/D/H labels. Clicking a distance label opens an inline
-// input: Enter moves (X/Y) or resizes (W/D/H) the object to that exact value.
-// Escape or clicking the Ruler button again removes the ruler.
-import { isCameraDrag } from './scene'
+// CanCAD viewport — rulers (Tinkercad-style, on the canvas edges).
+// Always-on by default: one along the FRONT edge (y = −D/2, measuring X) and one
+// along the LEFT edge (x = −W/2, measuring Y). Origin is the front-left corner
+// (0, 0 there). Tick marks are 3D line segments in scene.overlayRoot just outside
+// the edge (pointing away from the canvas) on z = 0: minor every 10 mm, major +
+// DOM label every 50 mm (every 20 mm if the canvas side ≤ 120 mm).
+//
+// When ≥ 1 node is selected, blue dimension lines run from each ruler edge to
+// the combined world-bbox min edge, with editable distance labels. Clicking a
+// distance label opens an inline input: Enter moves the selection along that
+// axis so its bbox min sits at that distance from the edge (one undo step).
+// W/D/H labels are editable only for exactly one shape node (resize); groups /
+// multi-selection show them read-only.
+//
+// The rulers never capture pointer events on the canvas: selection, marquee,
+// handles and Ctrl-drag orbit all work with them visible. The toolbar button /
+// R key toggle visibility (localStorage 'cancad:rulers').
 import * as THREE from 'three'
 import { useStore } from '../model/store'
 import { worldBBox } from '../geometry/evaluate'
@@ -14,86 +22,160 @@ import { eulerToQuat } from '../model/ops'
 import type { Vec3 } from '../model/types'
 import type { ViewportScene } from './scene'
 
-const LINE_COLOR = 0x1e88ff
-const LABEL_BG = 'rgba(30,136,255,0.95)'
+const TICK_COLOR = 0x8a96a3
+const TICK_LEN_MINOR = 1.5
+const TICK_LEN_MAJOR = 3
+const LABEL_COLOR = '#6b7785'
+const DIM_COLOR = 0x1e88ff
+const DIM_BG = 'rgba(30,136,255,0.95)'
 const MIN_SIZE = 1
+const LS_KEY = 'cancad:rulers'
+const EPS = 1e-6
+
+export interface ViewportRuler {
+  setActive(visible: boolean): void
+  isActive(): boolean
+  /** Front-left corner of the canvas in world coordinates. */
+  getOrigin(): Vec3 | null
+  dispose(): void
+}
 
 function fmt(v: number): string {
   return (Math.round(v * 100) / 100).toString()
 }
 
-export interface ViewportRuler {
-  setActive(active: boolean): void
-  isActive(): boolean
-  /** Placed origin (world) or null. */
-  getOrigin(): Vec3 | null
-  dispose(): void
+/** Label (major-tick) step: every 20 mm on small canvases (≤ 120 mm side), else 50 mm. */
+export function labelStepForSize(size: number): number {
+  return size <= 120 ? 20 : 50
+}
+
+/** Distance from the canvas edge to a world coordinate along one axis. */
+export function distanceFromEdge(worldCoord: number, halfSize: number): number {
+  return worldCoord + halfSize
+}
+
+/** World position of a bbox-min edge at a given distance from the canvas edge. */
+export function worldAtDistance(dist: number, halfSize: number): number {
+  return dist - halfSize
+}
+
+/** Translation delta that puts a bbox min edge exactly `dist` from the edge. */
+export function moveDeltaForDistance(currentBBoxMin: number, dist: number, halfSize: number): number {
+  return worldAtDistance(dist, halfSize) - currentBBoxMin
+}
+
+/** Clamp + round a canvas dimension (50–1000 mm, 1 mm step). */
+export function clampCanvasDim(v: number): number {
+  return Math.round(Math.min(1000, Math.max(50, v)))
+}
+
+interface RulerLine {
+  line: THREE.Line
+  positions: THREE.BufferAttribute
+  visible: boolean
+  worldA: THREE.Vector3
+  worldB: THREE.Vector3
+  update(): void
+}
+
+function makeRulerLine(group: THREE.Group, color: number, opacity: number, renderOrder: number): RulerLine {
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3))
+  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false })
+  const line = new THREE.Line(geo, mat)
+  line.renderOrder = renderOrder
+  line.raycast = () => {}
+  line.visible = false
+  group.add(line)
+  return {
+    line,
+    positions: geo.getAttribute('position') as THREE.BufferAttribute,
+    visible: false,
+    worldA: new THREE.Vector3(),
+    worldB: new THREE.Vector3(),
+    update(): void {
+      if (!this.visible) return
+      this.positions.setXYZ(0, this.worldA.x, this.worldA.y, this.worldA.z)
+      this.positions.setXYZ(1, this.worldB.x, this.worldB.y, this.worldB.z)
+      this.positions.needsUpdate = true
+    },
+  }
+}
+
+function makeTickGroup(group: THREE.Group, color: number, renderOrder: number): THREE.LineSegments {
+  const geo = new THREE.BufferGeometry()
+  const mat = new THREE.LineBasicMaterial({ color, depthTest: false, depthWrite: false })
+  const ticks = new THREE.LineSegments(geo, mat)
+  ticks.renderOrder = renderOrder
+  ticks.raycast = () => {}
+  ticks.visible = false
+  group.add(ticks)
+  return ticks
+}
+
+function setTickSegments(obj: THREE.LineSegments, pts: Float32Array): void {
+  const geo = obj.geometry
+  geo.setAttribute('position', new THREE.BufferAttribute(pts, 3))
+  geo.computeBoundingSphere()
 }
 
 export function createRuler(scene: ViewportScene): ViewportRuler {
   const { canvas, overlayRoot } = scene
   const container = canvas.parentElement as HTMLElement
-  const raycaster = new THREE.Raycaster()
 
   let disposed = false
-  let active = false
-  let origin: THREE.Vector3 | null = null
+  // UI preference, not doc state: rulers are visible by default.
+  let visible = true
+  try {
+    if (typeof localStorage !== 'undefined') visible = localStorage.getItem(LS_KEY) !== '0'
+  } catch { /* ignore */ }
 
-  // ---------- 3D lines (dimension + ticks) ----------
+  // ---------- 3D content (ticks + dimension lines) ----------
   const lineGroup = new THREE.Group()
   lineGroup.name = 'rulerLines'
   lineGroup.visible = false
   overlayRoot.add(lineGroup)
 
-  const lineMat = new THREE.LineBasicMaterial({ color: LINE_COLOR, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false })
-
-  // Two dimension lines (X and Y) drawn from origin to the nearest bbox edge.
-  const mkLine = (): THREE.Line => {
-    const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()])
-    const line = new THREE.Line(geo, lineMat)
-    line.renderOrder = 940
-    line.raycast = () => {}
-    line.visible = false
-    lineGroup.add(line)
-    return line
-  }
-  const lineX = mkLine()
-  const lineY = mkLine()
-
-  // ---------- Origin marker (small cross on the workplane) ----------
-  const markerGeo = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(-3, 0, 0), new THREE.Vector3(3, 0, 0),
-    new THREE.Vector3(0, -3, 0), new THREE.Vector3(0, 3, 0),
-  ])
-  const marker = new THREE.LineSegments(markerGeo, new THREE.LineBasicMaterial({ color: 0xff8a3c, depthTest: false }))
-  marker.renderOrder = 941
-  marker.raycast = () => {}
-  marker.visible = false
-  overlayRoot.add(marker)
+  const xTicks = makeTickGroup(lineGroup, TICK_COLOR, 940) // front edge, measures X
+  const yTicks = makeTickGroup(lineGroup, TICK_COLOR, 940) // left edge, measures Y
+  const lineX = makeRulerLine(lineGroup, DIM_COLOR, 0.9, 941)
+  const lineY = makeRulerLine(lineGroup, DIM_COLOR, 0.9, 941)
 
   // ---------- HTML labels ----------
-  const makeLabel = (): HTMLDivElement => {
+  const makeLabel = (style: string, editable: boolean): HTMLDivElement => {
     const div = document.createElement('div')
     div.style.cssText =
-      `position:absolute;pointer-events:auto;background:${LABEL_BG};color:#fff;` +
+      `position:absolute;pointer-events:${editable ? 'auto' : 'none'};${style}` +
       'font:600 11px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:2px 6px;' +
-      'border-radius:3px;white-space:nowrap;transform:translate(-50%,-50%);user-select:none;z-index:20;display:none;cursor:text'
+      'border-radius:3px;white-space:nowrap;transform:translate(-50%,-50%);user-select:none;z-index:20;display:none' +
+      (editable ? ';cursor:text' : '')
+    div.dataset.rulerLabel = '1'
     container.appendChild(div)
     return div
   }
-  const labelX = makeLabel()
-  const labelY = makeLabel()
-  const labelW = makeLabel()
-  const labelD = makeLabel()
-  const labelH = makeLabel()
-  const labels = [labelX, labelY, labelW, labelD, labelH]
+  const labelX = makeLabel(`background:${DIM_BG};color:#fff;`, true)
+  const labelY = makeLabel(`background:${DIM_BG};color:#fff;`, true)
+  const labelW = makeLabel(`background:${DIM_BG};color:#fff;`, true)
+  const labelD = makeLabel(`background:${DIM_BG};color:#fff;`, true)
+  const labelH = makeLabel(`background:${DIM_BG};color:#fff;`, true)
+  const dimLabels = [labelX, labelY, labelW, labelD, labelH]
 
-  const hideAll = (): void => {
-    for (const l of labels) l.style.display = 'none'
-    lineX.visible = false
-    lineY.visible = false
-    marker.visible = false
-    lineGroup.visible = false
+  const tickLabels: HTMLDivElement[] = []
+  const makeTickLabel = (): HTMLDivElement => {
+    const div = makeLabel(`background:rgba(255,255,255,0.75);color:${LABEL_COLOR};border:1px solid rgba(107,119,133,0.25);`, false)
+    tickLabels.push(div)
+    return div
+  }
+  let xTickPool: HTMLDivElement[] = []
+  let yTickPool: HTMLDivElement[] = []
+  for (let i = 0; i < 40; i++) makeTickLabel()
+  for (let i = 0; i < 40; i++) makeTickLabel()
+
+  const hideDimLabels = (): void => {
+    for (const l of dimLabels) l.style.display = 'none'
+  }
+  const hideTickLabels = (): void => {
+    for (const l of tickLabels) l.style.display = 'none'
   }
 
   // ---------- Inline number input ----------
@@ -108,7 +190,6 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
     'padding:2px 4px;border:1px solid #1e88ff;border-radius:3px;background:#fff;color:#1a202c'
   inputDiv.appendChild(inputEl)
   let inputApply: ((v: number) => void) | null = null
-  let inputLabel: HTMLDivElement | null = null
 
   const openInput = (label: HTMLDivElement, value: number, apply: (v: number) => void): void => {
     inputDiv.style.display = 'block'
@@ -116,14 +197,12 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
     inputDiv.style.top = `${label.offsetTop + 14}px`
     inputEl.value = String(Math.round(value * 100) / 100)
     inputApply = apply
-    inputLabel = label
     inputEl.focus()
     inputEl.select()
   }
   const closeInput = (): void => {
     inputDiv.style.display = 'none'
     inputApply = null
-    inputLabel = null
   }
   inputEl.addEventListener('keydown', (e) => {
     e.stopPropagation()
@@ -140,8 +219,6 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
   const stopKey = (e: KeyboardEvent): void => {
     if (document.activeElement === inputEl) e.stopPropagation()
   }
-  // (no window capture listener: stopping propagation there kept keys from ever reaching inputEl;
-  //  keyboard.ts already ignores keys typed into inputs)
 
   // ---------- World → canvas-relative screen projection ----------
   const project = (v: THREE.Vector3): [number, number] | null => {
@@ -165,271 +242,345 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
     label.style.left = `${sp[0]}px`
     label.style.top = `${sp[1]}px`
   }
+  const hideLabel = (label: HTMLDivElement): void => { label.style.display = 'none' }
 
-  const setLine = (line: THREE.Line, a: THREE.Vector3, b: THREE.Vector3): void => {
-    const pos = line.geometry.attributes.position as THREE.BufferAttribute
-    pos.setXYZ(0, a.x, a.y, a.z)
-    pos.setXYZ(1, b.x, b.y, b.z)
-    pos.needsUpdate = true
-    line.visible = true
-  }
+  // ---------- Canvas geometry + ticks (rebuilt when workplaneSize changes) ----------
+  let curW = -1
+  let curD = -1
+  const halfOf = (side: number): number => side / 2
 
-  // ---------- Placement ----------
-  const pointerNDC = (e: PointerEvent): THREE.Vector2 => {
-    const rect = canvas.getBoundingClientRect()
-    return new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1)
-  }
-
-  const placeAt = (e: PointerEvent): void => {
-    const ndc = pointerNDC(e)
-    raycaster.setFromCamera(ndc, scene.camera)
-    // Prefer a surface hit; fall back to the workplane (z = 0).
-    const hits = raycaster.intersectObjects(scene.objectsRoot.children, false)
-    for (const hit of hits) {
-      const obj = hit.object as THREE.Mesh
-      if (obj.isMesh) {
-        origin = hit.point.clone()
-        applyVisibility()
-        return
-      }
+  const buildTicks = (w: number, d: number): void => {
+    const hw = halfOf(w)
+    const hd = halfOf(d)
+    // X ruler: front edge (y = −D/2), ticks point in −Y (away from canvas).
+    const ptsX: number[] = []
+    for (let x = -hw; x <= hw + EPS; x += 10) {
+      const major = Math.abs(x + hw) % labelStepForSize(w) < EPS || Math.abs(x + hw) % labelStepForSize(w) > 10 - EPS
+      const len = major ? TICK_LEN_MAJOR : TICK_LEN_MINOR
+      ptsX.push(x, -hd, 0.03, x, -hd - len, 0.03)
     }
-    const p = new THREE.Vector3()
-    if (raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), p)) {
-      origin = p.clone()
-      applyVisibility()
+    setTickSegments(xTicks, new Float32Array(ptsX))
+    // Y ruler: left edge (x = −W/2), ticks point in −X.
+    const ptsY: number[] = []
+    for (let y = -hd; y <= hd + EPS; y += 10) {
+      const major = Math.abs(y + hd) % labelStepForSize(d) < EPS || Math.abs(y + hd) % labelStepForSize(d) > 10 - EPS
+      const len = major ? TICK_LEN_MAJOR : TICK_LEN_MINOR
+      ptsY.push(-hw, y, 0.03, -hw - len, y, 0.03)
     }
+    setTickSegments(yTicks, new Float32Array(ptsY))
+    curW = w
+    curD = d
   }
 
-  // ---------- Interaction (capture=true) ----------
-  let downPos: { x: number; y: number } | null = null
-
-  const onPointerDown = (e: PointerEvent): void => {
-    if (!active || e.button !== 0) return
-    if (isCameraDrag(e)) return // Ctrl-drag = camera
-    // If editing a label, let the input handle it.
-    if (document.activeElement === inputEl) return
-    downPos = { x: e.clientX, y: e.clientY }
-    e.stopImmediatePropagation()
-    e.preventDefault()
+  // Screen-space label layout (called on every render / store change).
+  const layoutLabels = (): void => {
+    hideTickLabels()
+    if (!visible) { hideDimLabels(); return }
+    const settings = useStore.getState().doc.settings
+    const [w, d] = settings.workplaneSize
+    if (w !== curW || d !== curD) buildTicks(w, d)
+    const hw = halfOf(w)
+    const hd = halfOf(d)
+    const stepX = labelStepForSize(w)
+    const stepY = labelStepForSize(d)
+    // X labels along the front edge, just outside (below in top view).
+    for (let i = 0; i < xTickPool.length; i++) hideLabel(xTickPool[i])
+    xTickPool = []
+    for (let v = 0; v <= w + EPS; v += stepX) {
+      if (xTickPool.length >= tickLabels.length / 2) break
+      xTickPool.push(showTickLabel(v, new THREE.Vector3(-hw + v, -hd - TICK_LEN_MAJOR - 2, 0)))
+    }
+    for (let i = 0; i < yTickPool.length; i++) hideLabel(yTickPool[i])
+    yTickPool = []
+    for (let v = 0; v <= d + EPS; v += stepY) {
+      if (yTickPool.length >= tickLabels.length / 2) break
+      yTickPool.push(showTickLabel(v, new THREE.Vector3(-hw - TICK_LEN_MAJOR - 2, -hd + v, 0)))
+    }
+    refreshDim()
   }
 
-  const onPointerUp = (e: PointerEvent): void => {
-    if (!active || e.button !== 0 || !downPos) return
-    const wasClick = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) < 4
-    downPos = null
-    if (!wasClick) return
-    if (document.activeElement === inputEl) { closeInput(); return }
-    placeAt(e)
+  const showTickLabel = (value: number, world: THREE.Vector3): HTMLDivElement => {
+    const div = tickLabels.find((l) => l.style.display === 'none') ?? tickLabels[tickLabels.length - 1]
+    showLabel(div, world, fmt(value))
+    return div
   }
 
-  canvas.addEventListener('pointerdown', onPointerDown, true)
-  canvas.addEventListener('pointerup', onPointerUp, true)
-
-  // ---------- Refresh (selection / doc changes) ----------
-  const refresh = (): void => {
-    if (!origin) { hideAll(); return }
-    marker.visible = true
-    marker.position.copy(origin)
-    lineGroup.visible = true
+  // ---------- Selection measurements ----------
+  const refreshDim = (): void => {
+    lineX.visible = false
+    lineY.visible = false
+    lineX.update()
+    lineY.update()
+    hideDimLabels()
 
     const store = useStore.getState()
     const sel = store.selection
-    if (sel.length !== 1) {
-      hideAll()
-      marker.visible = true
-      marker.position.copy(origin)
-      lineGroup.visible = true
-      scene.requestRender()
-      return
+    if (!visible || sel.length === 0) return
+
+    const doc = store.doc
+    const box = new THREE.Box3()
+    let any = false
+    for (const id of sel) {
+      const node = doc.nodes[id]
+      if (!node || node.hidden) continue
+      try {
+        const bb = worldBBox(doc, id)
+        box.expandByPoint(new THREE.Vector3(bb.min[0], bb.min[1], bb.min[2]))
+        box.expandByPoint(new THREE.Vector3(bb.max[0], bb.max[1], bb.max[2]))
+        any = true
+      } catch { /* geometry not ready yet */ }
     }
-    const id = sel[0]
-    const node = store.doc.nodes[id]
-    if (!node || node.type !== 'shape' || node.hidden) {
-      marker.visible = true
-      marker.position.copy(origin)
-      lineGroup.visible = true
-      scene.requestRender()
-      return
+    if (!any || box.isEmpty()) return
+
+    const settings = doc.settings
+    const [w, d] = settings.workplaneSize
+    const hw = halfOf(w)
+    const hd = halfOf(d)
+    const minX = box.min.x
+    const minY = box.min.y
+    const distX = distanceFromEdge(minX, hw)
+    const distY = distanceFromEdge(minY, hd)
+    const zCenter = (box.min.z + box.max.z) / 2
+
+    // Blue dimension lines along the edges (clamped inside the canvas).
+    if (Math.abs(distX) > 0.01) {
+      const cx = THREE.MathUtils.clamp(minX, -hw, hw)
+      lineX.worldA.set(-hw, -hd, 0.05)
+      lineX.worldB.set(cx, -hd, 0.05)
+      lineX.visible = true
+      lineX.update()
+      showLabel(labelX, new THREE.Vector3((-hw + cx) / 2, -hd - 3, 0.05), `X ${fmt(distX)}`)
+    }
+    if (Math.abs(distY) > 0.01) {
+      const cy = THREE.MathUtils.clamp(minY, -hd, hd)
+      lineY.worldA.set(-hw, -hd, 0.05)
+      lineY.worldB.set(-hw, cy, 0.05)
+      lineY.visible = true
+      lineY.update()
+      showLabel(labelY, new THREE.Vector3(-hw - 3, (-hd + cy) / 2, 0.05), `Y ${fmt(distY)}`)
     }
 
-    let bb: { min: Vec3; max: Vec3 }
-    try {
-      bb = worldBBox(store.doc, id)
-    } catch {
-      marker.visible = true
-      lineGroup.visible = true
-      scene.requestRender()
-      return
-    }
-
-    const O = origin
-    // Nearest edges along X and Y.
-    const xNearest = bb.min[0] // Tinkercad: measure to the object's min edge (signed)
-    const yNearest = bb.min[1]
-    const distX = xNearest - O.x
-    const distY = yNearest - O.y
-    const zCenter = (bb.min[2] + bb.max[2]) / 2
-
-    // Dimension lines.
-    setLine(lineX, O, new THREE.Vector3(xNearest, O.y, O.z))
-    setLine(lineY, O, new THREE.Vector3(O.x, yNearest, O.z))
-
-    // Labels at the line midpoints.
-    showLabel(labelX, new THREE.Vector3((O.x + xNearest) / 2, O.y, O.z), `X ${fmt(distX)}`)
-    showLabel(labelY, new THREE.Vector3(O.x, (O.y + yNearest) / 2, O.z), `Y ${fmt(distY)}`)
-
-    // W/D/H labels — laid out so they never overlap:
-    //   W: near the center (z-center), along the width (X) edge
-    //   D: near the center (z-center), offset along the depth (Y) edge — screen-space separation from W
-    //   H: next to the vertical (Z) edge at (bb.min[0], bb.min[1], zCenter) — vertically separated from W/D
-    const w = bb.max[0] - bb.min[0]
-    const d = bb.max[1] - bb.min[1]
-    const h = bb.max[2] - bb.min[2]
-    const centerW = new THREE.Vector3((bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2, zCenter)
-    const centerD = new THREE.Vector3((bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2 + d * 0.5 + 2, zCenter)
-    const centerH = new THREE.Vector3(bb.min[0], bb.min[1], zCenter)
-    showLabel(labelW, centerW, `W ${fmt(w)}`)
-    showLabel(labelD, centerD, `D ${fmt(d)}`)
-    showLabel(labelH, centerH, `H ${fmt(h)}`)
+    const bw = box.max.x - box.min.x
+    const bd = box.max.y - box.min.y
+    const bh = box.max.z - box.min.z
+    const centerW = new THREE.Vector3((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, zCenter)
+    const centerD = new THREE.Vector3((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2 + bd * 0.5 + 2, zCenter)
+    const centerH = new THREE.Vector3(box.min.x, box.min.y, zCenter)
+    showLabel(labelW, centerW, `W ${fmt(bw)}`)
+    showLabel(labelD, centerD, `D ${fmt(bd)}`)
+    showLabel(labelH, centerH, `H ${fmt(bh)}`)
 
     scene.requestRender()
   }
 
-  // Label click handlers → inline input.
-  const applyPatch = (patch: Partial<{ position: Vec3; size: Vec3 }>): void => {
+  // ---------- Label editing ----------
+  // X/Y distance: move the whole selection so its bbox min sits at that distance
+  // from the edge. One undo step (updateNodes, no interaction batching).
+  const applyDistance = (axis: 0 | 1, dist: number): void => {
     const store = useStore.getState()
-    if (store.selection.length !== 1) return
-    const id = store.selection[0]
-    const node = store.doc.nodes[id]
-    if (!node) return
-    const p: Record<string, unknown> = {}
-    if (patch.position) p.transform = { ...node.transform, position: patch.position }
-    if (patch.size) p.size = patch.size
-    store.updateNode(id, p as any)
-  }
-
-  const bindLabel = (label: HTMLDivElement, value: () => number, apply: (v: number) => void): void => {
-    label.onclick = (ev) => {
-      ev.stopPropagation()
-      openInput(label, value(), apply)
+    const sel = store.selection
+    if (sel.length === 0) return
+    const doc = store.doc
+    const [w, d] = doc.settings.workplaneSize
+    const box = new THREE.Box3()
+    let any = false
+    for (const id of sel) {
+      const node = doc.nodes[id]
+      if (!node || node.hidden) continue
+      try {
+        const bb = worldBBox(doc, id)
+        box.expandByPoint(new THREE.Vector3(bb.min[0], bb.min[1], bb.min[2]))
+        box.expandByPoint(new THREE.Vector3(bb.max[0], bb.max[1], bb.max[2]))
+        any = true
+      } catch { /* skip */ }
     }
+    if (!any || box.isEmpty()) return
+    const half = axis === 0 ? halfOf(w) : halfOf(d)
+    const shift = moveDeltaForDistance(axis === 0 ? box.min.x : box.min.y, dist, half)
+    if (Math.abs(shift) < 1e-6) return
+    const patches: Record<string, { transform: { position: Vec3 } }> = {}
+    for (const id of sel) {
+      const n = doc.nodes[id]
+      if (!n || n.locked) continue
+      const p = n.transform.position
+      patches[id] = {
+        transform: {
+          position: axis === 0 ? [p[0] + shift, p[1], p[2]] : [p[0], p[1] + shift, p[2]],
+        },
+      }
+    }
+    if (Object.keys(patches).length > 0) store.updateNodes(patches as any)
   }
 
-  const bindLabels = (): void => {
+  // W/D/H: resize only when exactly ONE shape node is selected.
+  const applySize = (axis: 0 | 1 | 2, worldTarget: number): void => {
     const store = useStore.getState()
     if (store.selection.length !== 1) return
     const id = store.selection[0]
     const node = store.doc.nodes[id]
-    if (!node || node.type !== 'shape') return
-
-    // X distance (signed, ruler origin → object's min X edge); editing moves the object.
-    bindLabel(labelX, () => {
-      const O = origin!
-      const bb = worldBBox(store.doc, id)
-      return bb.min[0] - O.x
-    }, (v) => {
-      const O = origin!
-      const bb = worldBBox(store.doc, id)
-      const shift = (O.x + v) - bb.min[0]
-      applyPatch({ position: [node.transform.position[0] + shift, node.transform.position[1], node.transform.position[2]] })
-    })
-
-    // Y distance → move object in Y.
-    bindLabel(labelY, () => {
-      const O = origin!
-      const bb = worldBBox(store.doc, id)
-      return bb.min[1] - O.y
-    }, (v) => {
-      const O = origin!
-      const bb = worldBBox(store.doc, id)
-      const shift = (O.y + v) - bb.min[1]
-      applyPatch({ position: [node.transform.position[0], node.transform.position[1] + shift, node.transform.position[2]] })
-    })
-
-    // W/D/H → resize in world axes (applied as a local rotation of the delta).
-    const applySizeDelta = (delta: Vec3): void => {
-      const q = eulerToQuat(node.transform.rotation)
-      const localDelta = new THREE.Vector3(delta[0], delta[1], delta[2]).applyQuaternion(q.clone().invert())
-      applyPatch({ size: [
+    if (!node || node.type !== 'shape' || node.hidden) return
+    const bb = worldBBox(store.doc, id)
+    const cur = axis === 0 ? bb.max[0] - bb.min[0] : axis === 1 ? bb.max[1] - bb.min[1] : bb.max[2] - bb.min[2]
+    const q = eulerToQuat(node.transform.rotation)
+    const localDelta = new THREE.Vector3(axis === 0 ? worldTarget - cur : 0, axis === 1 ? worldTarget - cur : 0, axis === 2 ? worldTarget - cur : 0)
+      .applyQuaternion(q.clone().invert())
+    store.updateNode(id, {
+      size: [
         Math.max(MIN_SIZE, node.size[0] + localDelta.x),
         Math.max(MIN_SIZE, node.size[1] + localDelta.y),
         Math.max(MIN_SIZE, node.size[2] + localDelta.z),
-      ] })
-    }
-    bindLabel(labelW, () => worldBBox(store.doc, id).max[0] - worldBBox(store.doc, id).min[0], (v) => {
-      const bb = worldBBox(store.doc, id)
-      applySizeDelta([v - (bb.max[0] - bb.min[0]), 0, 0])
-    })
-    bindLabel(labelD, () => worldBBox(store.doc, id).max[1] - worldBBox(store.doc, id).min[1], (v) => {
-      const bb = worldBBox(store.doc, id)
-      applySizeDelta([0, v - (bb.max[1] - bb.min[1]), 0])
-    })
-    bindLabel(labelH, () => worldBBox(store.doc, id).max[2] - worldBBox(store.doc, id).min[2], (v) => {
-      const bb = worldBBox(store.doc, id)
-      applySizeDelta([0, 0, v - (bb.max[2] - bb.min[2])])
-    })
+      ],
+    } as any)
   }
-  bindLabels()
 
-  const applyVisibility = (): void => {
-    if (origin) {
-      marker.visible = true
-      marker.position.copy(origin)
-      lineGroup.visible = true
+  const bindLabel = (label: HTMLDivElement, getValue: () => number, apply: (v: number) => void): void => {
+    label.onclick = (ev) => {
+      ev.stopPropagation()
+      openInput(label, getValue(), apply)
+    }
+  }
+
+  // Rebind every store change (closures capture the current selection/doc).
+  const bindLabels = (): void => {
+    const store = useStore.getState()
+    const sel = store.selection
+    bindLabel(labelX, () => {
+      const box = selWorldBox(store.doc, sel)
+      return box ? distanceFromEdge(box.min.x, halfOf(store.doc.settings.workplaneSize[0])) : 0
+    }, (v) => applyDistance(0, v))
+    bindLabel(labelY, () => {
+      const box = selWorldBox(store.doc, sel)
+      return box ? distanceFromEdge(box.min.y, halfOf(store.doc.settings.workplaneSize[1])) : 0
+    }, (v) => applyDistance(1, v))
+
+    const singleShape = sel.length === 1 && store.doc.nodes[sel[0]]?.type === 'shape'
+    const sizeGet = (a: 0 | 1 | 2): () => number => () => {
+      const box = selWorldBox(store.doc, sel)
+      if (!box) return 0
+      return a === 0 ? box.max.x - box.min.x : a === 1 ? box.max.y - box.min.y : box.max.z - box.min.z
+    }
+    if (singleShape) {
+      bindLabel(labelW, sizeGet(0), (v) => applySize(0, v))
+      bindLabel(labelD, sizeGet(1), (v) => applySize(1, v))
+      bindLabel(labelH, sizeGet(2), (v) => applySize(2, v))
     } else {
-      hideAll()
+      // Read-only: clear handlers, keep labels visible.
+      labelW.onclick = null
+      labelD.onclick = null
+      labelH.onclick = null
     }
-    refresh()
   }
 
-  // Refresh when the selection or doc changes.
-  let unsub: (() => void) | null = null
-  if (useStore.subscribe) {
-    unsub = useStore.subscribe(() => { bindLabels(); if (origin) refresh() }) // rebind: label closures capture the current selection + doc
+  const selWorldBox = (doc: any, sel: string[]): THREE.Box3 | null => {
+    const box = new THREE.Box3()
+    let any = false
+    for (const id of sel) {
+      const node = doc.nodes[id]
+      if (!node || node.hidden) continue
+      try {
+        const bb = worldBBox(doc, id)
+        box.expandByPoint(new THREE.Vector3(bb.min[0], bb.min[1], bb.min[2]))
+        box.expandByPoint(new THREE.Vector3(bb.max[0], bb.max[1], bb.max[2]))
+        any = true
+      } catch { /* skip */ }
+    }
+    return any ? box : null
   }
 
-  const setActive = (v: boolean): void => {
-    active = v
-    canvas.style.cursor = v ? 'crosshair' : ''
-    if (!v) {
-      origin = null
-      hideAll()
+  // ---------- Visibility ----------
+  const applyVisibility = (): void => {
+    lineGroup.visible = visible
+    if (!visible) {
+      hideTickLabels()
+      hideDimLabels()
+      lineX.visible = false
+      lineY.visible = false
+      lineX.update()
+      lineY.update()
+    } else {
+      layoutLabels()
     }
     scene.requestRender()
   }
 
-  const getOrigin = (): Vec3 | null => (origin ? [origin.x, origin.y, origin.z] : null)
+  // Re-layout on every camera change / render request.
+  scene.onRenderNeeded(() => {
+    if (disposed || !visible) return
+    layoutLabels()
+  })
+
+  // Rebuild ticks when the canvas size changes; refresh measurements on doc/selection changes.
+  let unsub: (() => void) | null = null
+  if (useStore.subscribe) {
+    unsub = useStore.subscribe(() => {
+      if (disposed) return
+      const settings = useStore.getState().doc.settings
+      if (settings.workplaneSize[0] !== curW || settings.workplaneSize[1] !== curD) {
+        layoutLabels() // rebuilds ticks + re-lays out
+      } else {
+        refreshDim()
+      }
+      bindLabels()
+      scene.requestRender()
+    })
+  }
+
+  const setActive = (v: boolean): void => {
+    visible = v
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(LS_KEY, v ? '1' : '0')
+    } catch { /* ignore */ }
+    applyVisibility()
+  }
+
+  const getOrigin = (): Vec3 | null => {
+    const [w, d] = useStore.getState().doc.settings.workplaneSize
+    return [-halfOf(w), -halfOf(d), 0]
+  }
 
   // ---------- Debug hooks ----------
   ;(window as any).__bf = (window as any).__bf ?? {}
-  ;(window as any).__bf.debugRuler = (): { active: boolean; origin: Vec3 | null } => ({ active, origin: getOrigin() })
+  const labelText = (el: HTMLDivElement): string | null =>
+    el.style.display !== 'none' ? el.textContent : null
+  ;(window as any).__bf.debugRuler = (): {
+    active: boolean
+    origin: Vec3 | null
+    labels: { x: string | null; y: string | null; w: string | null; d: string | null; h: string | null }
+  } => ({
+    active: visible,
+    origin: getOrigin(),
+    labels: {
+      x: labelText(labelX),
+      y: labelText(labelY),
+      w: labelText(labelW),
+      d: labelText(labelD),
+      h: labelText(labelH),
+    },
+  })
   ;(window as any).__bf.setRulerTool = (v: boolean) => setActive(v)
-  // E2E: place the ruler origin at a specific world point.
-  ;(window as any).__bf.debugPlaceRuler = (x: number, y: number, z: number) => {
-    origin = new THREE.Vector3(x, y, z)
-    applyVisibility()
-  }
+
+  // Initial state.
+  applyVisibility()
 
   const dispose = (): void => {
     if (disposed) return
     disposed = true
-    canvas.removeEventListener('pointerdown', onPointerDown, true)
-    canvas.removeEventListener('pointerup', onPointerUp, true)
     if (unsub) unsub()
-    for (const l of labels) l.remove()
+    for (const l of tickLabels) l.remove()
+    for (const l of dimLabels) l.remove()
     inputDiv.remove()
     overlayRoot.remove(lineGroup)
-    overlayRoot.remove(marker)
-    lineMat.dispose()
-    marker.geometry.dispose()
-    ;(marker.material as THREE.Material).dispose()
-    lineX.geometry.dispose()
-    lineY.geometry.dispose()
-    markerGeo.dispose()
+    lineGroup.traverse((o: THREE.Object3D) => {
+      const m = o as THREE.Mesh
+      if (m.geometry) m.geometry.dispose()
+      if (m.material) {
+        const mats = Array.isArray(m.material) ? m.material : [m.material]
+        mats.forEach((mm) => mm.dispose())
+      }
+    })
     delete (window as any).__bf.debugRuler
     delete (window as any).__bf.setRulerTool
-    delete (window as any).__bf.debugPlaceRuler
   }
 
-  return { setActive, isActive: () => active, getOrigin, dispose }
+  return { setActive, isActive: () => visible, getOrigin, dispose }
 }

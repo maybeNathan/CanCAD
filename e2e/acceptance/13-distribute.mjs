@@ -69,7 +69,7 @@ export default async (page) => {
   }
 
   // ── Step 3: Click Distribute X (centers is the default mode) ──
-  await page.locator('[data-bf="distribute"] button[title="Distribute X by centers"]').click()
+  await page.locator('[data-bf="distribute"] button[data-axis="X"]').click()
   await page.waitForTimeout(400)
 
   // ── Step 4: Assert evenly spaced centers from window.__bf state ──

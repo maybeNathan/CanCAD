@@ -16,12 +16,12 @@ export function build(): Doc {
     kind: 'box', size: [80, 70, 5],
   }).doc
 
-  // Back support: wedge tilted 70° about X
-  // Wedge default: slope along +X, flat bottom. Rotate 90° about X
-  // so slope goes along +Y (toward back of stand).
+  // Back support: wedge (tall side at local −X, slope down toward +X). Rotate −90° about Z
+  // so the tall side is at the back (+Y) and the slope faces the front, where the phone leans.
+  // Local size [slope length 50, width 80, height 60] → 80 wide (X) × 50 deep (Y) in the world.
   doc = addShape(doc, {
-    kind: 'wedge', size: [80, 50, 60],
-    transform: { position: [0, 10, 5], rotation: [90, 0, 0] },
+    kind: 'wedge', size: [50, 80, 60],
+    transform: { position: [0, 10, 5], rotation: [0, 0, -90] },
   }).doc
 
   // Front lip: small box at front edge to keep phone from sliding off

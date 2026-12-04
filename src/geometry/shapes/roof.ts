@@ -22,8 +22,8 @@ export const def: ShapeDef = {
     const cs = contour(wasm, tri)
     let m = cs.extrude(d)
     cs.delete()
-    // Rotate -90° about Y: triangle now in XZ, peak up, slope symmetric.
-    m = m.rotate([0, -90, 0])
+    // Rotate +90° about X: profile Y (up) → Z, extrusion → Y. Ridge along Y, peak at the X centre.
+    m = m.rotate([90, 0, 0])
     return applyMirror(fitToSize(m, size), params)
   },
 }

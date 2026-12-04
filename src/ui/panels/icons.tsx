@@ -1,407 +1,278 @@
-// CanCAD — flat isometric-ish SVG icons for each ShapeKind.
-// Each icon is a 56×56 SVG with a simple geometric representation.
+// CanCAD — shape library icons, drawn from small 3D models of each shape.
+// Each icon is a list of 3D polygons (normalised units, Z up) projected with the same
+// isometric view as the viewport's Home camera (looking from −X −Y, above), back faces
+// culled, painter-sorted and flat-shaded, then fitted into a 56×56 SVG. Drawing them from
+// geometry keeps each icon faithful to what the shape actually builds (orientation included).
 
 import type { ShapeKind } from '../../model/types'
 
-const strokeW = 1.2
+type V3 = [number, number, number]
+type Face = { pts: V3[]; holes?: V3[][]; smooth?: boolean } // smooth: facet of a curved surface (no edge line)
 
-// Simple hex shade helper
+// ---------- projection + shading ----------
+
+function norm(v: V3): V3 {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1
+  return [v[0] / l, v[1] / l, v[2] / l]
+}
+const VIEW: V3 = norm([-1, -1, 1.15]) // towards the viewer
+const LIGHT: V3 = norm([-0.5, -0.2, 1]) // top brightest, −X side lighter than −Y side
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const sum = (pts: V3[]): V3 => pts.reduce((s, p) => [s[0] + p[0], s[1] + p[1], s[2] + p[2]] as V3, [0, 0, 0] as V3)
+
+/** Newell normal (robust for many-sided polygons). */
+function normal(pts: V3[]): V3 {
+  let n: V3 = [0, 0, 0]
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length]
+    n = [n[0] + (a[1] - b[1]) * (a[2] + b[2]), n[1] + (a[2] - b[2]) * (a[0] + b[0]), n[2] + (a[0] - b[0]) * (a[1] + b[1])]
+  }
+  return norm(n)
+}
+
+// screen x to the right, y up (flipped when emitting SVG)
+const project = (p: V3): [number, number] => [(p[0] - p[1]) * 0.866, (p[0] + p[1]) * 0.5 + p[2]]
+
 function shade(hex: string, amount: number): string {
-  hex = hex.replace('#', '')
-  const r = Math.max(0, Math.min(255, parseInt(hex.slice(0, 2), 16) + amount))
-  const g = Math.max(0, Math.min(255, parseInt(hex.slice(2, 4), 16) + amount))
-  const b = Math.max(0, Math.min(255, parseInt(hex.slice(4, 6), 16) + amount))
-  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`
+  const h = hex.replace('#', '')
+  const c = [0, 2, 4].map((i) => Math.max(0, Math.min(255, parseInt(h.slice(i, i + 2), 16) + amount)))
+  return `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`
 }
 
-function faces(color: string, colorDark: string, colorDarker: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      {/* top face */}
-      <polygon points="28,12 46,22 28,32 10,22" fill={color} stroke={colorStroke} stroke-width={strokeW} stroke-linejoin="round" />
-      {/* left face */}
-      <polygon points="10,22 28,32 28,48 10,38" fill={colorDark} stroke={colorStroke} stroke-width={strokeW} stroke-linejoin="round" />
-      {/* right face */}
-      <polygon points="28,32 46,22 46,38 28,48" fill={colorDarker} stroke={colorStroke} stroke-width={strokeW} stroke-linejoin="round" />
-    </>
-  )
-}
+function renderFaces(faces: Face[], color: string): React.ReactNode {
+  const vis = faces
+    .map((f) => ({ f, n: normal(f.pts) }))
+    .filter(({ n }) => dot(n, VIEW) > 1e-6)
+    .map(({ f, n }) => ({
+      f,
+      depth: dot(sum(f.pts), VIEW) / f.pts.length,
+      amount: Math.round(-75 * (1 - Math.max(0, dot(n, LIGHT))) + 8),
+    }))
+    .sort((a, b) => a.depth - b.depth)
 
-function cylinderIcon(color: string, colorDark: string, colorDarker: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      {/* top ellipse */}
-      <ellipse cx="28" cy="16" rx="16" ry="6" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      {/* body */}
-      <path d="M12,16 L12,40 A16,6 0 0,0 44,40 L44,16" fill="none" stroke={colorDark} stroke-width={strokeW} />
-      <ellipse cx="28" cy="40" rx="16" ry="6" fill="none" stroke={colorDarker} stroke-width={strokeW} />
-      <line x1={12} y1={16} x2={12} y2={40} stroke={colorStroke} stroke-width={strokeW} />
-      <line x1={44} y1={16} x2={44} y2={40} stroke={colorStroke} stroke-width={strokeW} />
-    </>
-  )
-}
-
-function sphereIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      <circle cx="28" cy="28" r="16" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      <ellipse cx="28" cy="28" rx="16" ry="6" fill="none" stroke={colorDark} stroke-width="0.8" />
-      <ellipse cx="28" cy="28" rx="6" ry="16" fill="none" stroke={colorDark} stroke-width="0.8" />
-    </>
-  )
-}
-
-function coneIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      <ellipse cx="28" cy="40" rx="16" ry="6" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      <line x1={28} y1={14} x2={12} y2={40} stroke={colorStroke} stroke-width={strokeW} />
-      <line x1={28} y1={14} x2={44} y2={40} stroke={colorStroke} stroke-width={strokeW} />
-    </>
-  )
-}
-
-function torusIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      <ellipse cx="28" cy="28" rx="18" ry="12" fill="none" stroke={color} stroke-width="8" />
-      <ellipse cx="28" cy="28" rx="18" ry="12" fill="none" stroke={colorDark} stroke-width="8" stroke-dasharray="2 12" />
-      <ellipse cx="28" cy="28" rx="18" ry="12" fill="none" stroke={colorStroke} stroke-width={strokeW} />
-    </>
-  )
-}
-
-function wedgeIcon(color: string, colorDark: string, colorDarker: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      <polygon points="10,38 28,48 28,32 10,22" fill={colorDark} stroke={colorStroke} stroke-width={strokeW} />
-      <polygon points="28,32 46,22 46,38 28,48" fill={colorDarker} stroke={colorStroke} stroke-width={strokeW} />
-      <polygon points="28,12 46,22 28,32 10,22" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-    </>
-  )
-}
-
-function pyramidIcon(color: string, colorDark: string, colorDarker: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      <polygon points="28,10 46,38 28,48 10,38" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      <line x1={28} y1={10} x2={28} y2={48} stroke={colorDark} stroke-width="1" />
-      <polygon points="28,10 10,38 28,48" fill={colorDarker} stroke={colorStroke} stroke-width="1.2" />
-    </>
-  )
-}
-
-function tubeIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      <ellipse cx="28" cy="14" rx="12" ry="5" fill="none" stroke={color} stroke-width="3" />
-      <ellipse cx="28" cy="42" rx="12" ry="5" fill="none" stroke={color} stroke-width="3" />
-      <line x1={16} y1={14} x2={16} y2={42} stroke={colorStroke} stroke-width={strokeW} />
-      <line x1={40} y1={14} x2={40} y2={42} stroke={colorStroke} stroke-width={strokeW} />
-      <ellipse cx="28" cy="14" rx="12" ry="5" fill="none" stroke={colorStroke} stroke-width={strokeW} />
-      <ellipse cx="28" cy="42" rx="12" ry="5" fill="none" stroke={colorStroke} stroke-width={strokeW} />
-    </>
-  )
-}
-
-function halfSphereIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      <path d="M12,36 A16,16 0 0,1 44,36 Z" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      <ellipse cx="28" cy="36" rx="16" ry="5" fill="none" stroke={colorStroke} stroke-width={strokeW} />
-    </>
-  )
-}
-
-function paraboloidIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      <path d="M28,10 Q16,26 12,40 A16,5 0 0,0 44,40 Q40,26 28,10 Z" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      <ellipse cx="28" cy="40" rx="16" ry="5" fill="none" stroke={colorStroke} stroke-width={strokeW} />
-    </>
-  )
-}
-
-function roofIcon(color: string, colorDark: string, colorDarker: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      <polygon points="10,38 28,12 46,38" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      <polygon points="10,38 28,12 28,48 10,38" fill={colorDark} stroke={colorStroke} stroke-width={strokeW} />
-      <line x1={28} y1={12} x2={28} y2={48} stroke={colorStroke} stroke-width={strokeW} />
-    </>
-  )
-}
-
-function polygonIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  // Hexagonal prism
-  const pts: string[] = []
-  for (let i = 0; i < 6; i++) {
-    const a = (Math.PI / 3) * i - Math.PI / 6
-    pts.push(`${28 + 14 * Math.cos(a)},${22 + 5 * Math.sin(a)}`)
+  // fit every projected point into a 6..50 box
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (const { f } of vis) {
+    for (const p of [...f.pts, ...(f.holes ?? []).flat()]) {
+      const [x, y] = project(p)
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y)
+    }
   }
-  const ptsB: string[] = []
-  for (let i = 0; i < 6; i++) {
-    const a = (Math.PI / 3) * i - Math.PI / 6
-    ptsB.push(`${28 + 14 * Math.cos(a)},${38 + 5 * Math.sin(a)}`)
+  const s = 44 / Math.max(x1 - x0, y1 - y0, 1e-9)
+  const ox = 28 - ((x0 + x1) / 2) * s, oy = 28 + ((y0 + y1) / 2) * s
+  const pt = (p: V3) => {
+    const [x, y] = project(p)
+    return `${(ox + x * s).toFixed(2)},${(oy - y * s).toFixed(2)}`
   }
-  return (
-    <>
-      <polygon points={pts.join(' ')} fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      <polygon points={[...pts, ...ptsB].join(' ')} fill={colorDark} stroke={colorStroke} stroke-width={strokeW} />
-    </>
-  )
+  const ring = (r: V3[]) => `M${r.map(pt).join('L')}Z`
+
+  return vis.map(({ f, amount }, i) => (
+    <path key={i} d={ring(f.pts) + (f.holes ?? []).map(ring).join('')} fill={shade(color, amount)} fillRule="evenodd"
+      stroke={shade(color, f.smooth ? amount : amount - 18)} strokeWidth={f.smooth ? 1 : 0.6} strokeLinejoin="round" />
+  ))
 }
 
-function starIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  // Star prism: top face is a star shape
-  const outerR = 14, innerR = 6
-  const topPts: string[] = []
-  const botPts: string[] = []
-  for (let i = 0; i < 10; i++) {
-    const r = i % 2 === 0 ? outerR : innerR
-    const a = (Math.PI / 5) * i - Math.PI / 2
-    topPts.push(`${28 + r * Math.cos(a)},${18 + r * Math.sin(a)}`)
-    botPts.push(`${28 + r * Math.cos(a)},${38 + r * Math.sin(a)}`)
+// ---------- geometry builders (Z up, footprint ≈ [-1,1]²) ----------
+
+type P2 = [number, number]
+const circle = (n: number, r = 1, phase = 0): P2[] =>
+  Array.from({ length: n }, (_, i) => [r * Math.cos(phase + (2 * Math.PI * i) / n), r * Math.sin(phase + (2 * Math.PI * i) / n)] as P2)
+
+/** Prism of a CCW 2D profile (in XY) from z0 to z1, with optional CW holes. */
+function prism(outline: P2[], z0: number, z1: number, holes: P2[][] = []): Face[] {
+  const at = (p: P2, z: number): V3 => [p[0], p[1], z]
+  const faces: Face[] = []
+  for (const ring of [outline, ...holes]) {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length]
+      faces.push({ pts: [at(a, z0), at(b, z0), at(b, z1), at(a, z1)], smooth: ring.length > 12 })
+    }
   }
-  return (
-    <>
-      <polygon points={topPts.join(' ')} fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      <polygon points={[...topPts, ...botPts].join(' ')} fill={colorDark} stroke={colorStroke} stroke-width={strokeW} />
-    </>
-  )
+  faces.push({ pts: outline.map((p) => at(p, z1)), holes: holes.map((h) => h.map((p) => at(p, z1))) })
+  return faces
 }
 
-function heartIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  return (
-    <path d="M28,42 Q10,30 10,20 Q10,12 18,12 Q24,12 28,18 Q32,12 38,12 Q46,12 46,20 Q46,30 28,42 Z" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-  )
+/** Surface of revolution about Z from a (radius, z) profile running bottom → top. */
+function revolve(profile: P2[], n = 28, closeBottom = true, closeTop = true): Face[] {
+  const faces: Face[] = []
+  const ring = (r: number, z: number): V3[] => circle(n, r).map(([x, y]) => [x, y, z])
+  for (let k = 0; k + 1 < profile.length; k++) {
+    const [r0, z0] = profile[k], [r1, z1] = profile[k + 1]
+    const A = ring(r0, z0), B = ring(r1, z1)
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n
+      faces.push({ pts: r0 < 1e-9 ? [A[i], B[j], B[i]] : r1 < 1e-9 ? [A[i], A[j], B[i]] : [A[i], A[j], B[j], B[i]], smooth: n > 8 })
+    }
+  }
+  const [rb, zb] = profile[0], [rt, zt] = profile[profile.length - 1]
+  if (closeBottom && rb > 1e-9) faces.push({ pts: ring(rb, zb).reverse() })
+  if (closeTop && rt > 1e-9) faces.push({ pts: ring(rt, zt) })
+  return faces
 }
 
-function roundRoofIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      <path d="M10,38 Q10,22 28,12 Q46,22 46,38" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      <rect x="10" y="38" width="36" height="10" fill={colorDark} stroke={colorStroke} stroke-width={strokeW} />
-      <line x1={28} y1={12} x2={28} y2={38} stroke={colorStroke} stroke-width={strokeW} />
-    </>
-  )
+/** Unit sphere (centred at z=0) between heights z0 and z1. */
+function sphereFaces(z0: number, z1: number, n = 24): Face[] {
+  const a0 = Math.asin(z0), a1 = Math.asin(z1)
+  const prof: P2[] = []
+  for (let i = 0; i <= 10; i++) {
+    const a = a0 + ((a1 - a0) * i) / 10
+    prof.push([Math.max(0, Math.cos(a)), Math.sin(a)])
+  }
+  return revolve(prof, n)
 }
 
-function icosahedronIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  // Simplified icosahedron: pentagon-based wireframe
-  const ptsX: number[] = []
-  const ptsY: number[] = []
-  for (let i = 0; i < 5; i++) {
-    const a = (2 * Math.PI / 5) * i - Math.PI / 2
-    ptsX.push(28 + 14 * Math.cos(a))
-    ptsY.push(28 + 14 * Math.sin(a))
+function torusFaces(R = 0.72, r = 0.28, n = 30, m = 14): Face[] {
+  const P = (u: number, v: number): V3 => {
+    const rr = R + r * Math.cos(v)
+    return [rr * Math.cos(u), rr * Math.sin(u), r + r * Math.sin(v)]
   }
-  const innerX: number[] = []
-  const innerY: number[] = []
-  for (let i = 0; i < 5; i++) {
-    const a = (2 * Math.PI / 5) * i - Math.PI / 2 + Math.PI / 5
-    innerX.push(28 + 7 * Math.cos(a))
-    innerY.push(28 + 7 * Math.sin(a))
+  const faces: Face[] = []
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < m; j++) {
+      const u0 = (2 * Math.PI * i) / n, u1 = (2 * Math.PI * (i + 1)) / n
+      const v0 = (2 * Math.PI * j) / m, v1 = (2 * Math.PI * (j + 1)) / m
+      faces.push({ pts: [P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1)], smooth: true })
+    }
   }
-  const ptsStr = ptsX.map((x, i) => `${x},${ptsY[i]}`).join(' ')
-  const lines: React.ReactNode[] = [
-    <polygon key="outer" points={ptsStr} fill={color} stroke={colorStroke} stroke-width={strokeW} />,
-  ]
-  for (let i = 0; i < 5; i++) {
-    lines.push(
-      <line key={`e1-${i}`} x1={ptsX[i]} y1={ptsY[i]} x2={innerX[i]} y2={innerY[i]} stroke={colorStroke} stroke-width="0.8" />,
-      <line key={`e2-${i}`} x1={ptsX[i]} y1={ptsY[i]} x2={innerX[(i + 1) % 5]} y2={innerY[(i + 1) % 5]} stroke={colorStroke} stroke-width="0.8" />,
-    )
-  }
-  return <>{lines}</>
+  return faces
 }
 
-function gearIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  // Gear: circle with teeth
-  const teeth = 8
-  const paths: React.ReactNode[] = []
+/** A round wire wound as a helix around Z. */
+function helixTube(turns: number, R: number, r: number, z0: number, z1: number, n = 80, m = 8): Face[] {
+  const P = (t: number, v: number): V3 => {
+    const a = 2 * Math.PI * turns * t
+    const rr = R + r * Math.cos(v)
+    return [rr * Math.cos(a), rr * Math.sin(a), z0 + (z1 - z0) * t + r * Math.sin(v)]
+  }
+  const faces: Face[] = []
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < m; j++) {
+      const t0 = i / n, t1 = (i + 1) / n, v0 = (2 * Math.PI * j) / m, v1 = (2 * Math.PI * (j + 1)) / m
+      faces.push({ pts: [P(t0, v0), P(t1, v0), P(t1, v1), P(t0, v1)], smooth: true })
+    }
+  }
+  return faces
+}
+
+/** Prism of a CCW profile drawn in XZ (seen from −Y), extruded along Y over [-1, 1]. */
+function xzPrism(profile: P2[]): Face[] {
+  const front = profile.map(([x, z]): V3 => [x, -1, z])
+  const back = profile.map(([x, z]): V3 => [x, 1, z])
+  const faces: Face[] = [{ pts: front }, { pts: [...back].reverse() }]
+  for (let i = 0; i < profile.length; i++) {
+    const j = (i + 1) % profile.length
+    faces.push({ pts: [front[j], front[i], back[i], back[j]], smooth: profile.length > 8 })
+  }
+  return faces
+}
+
+function starProfile(points: number, inner: number): P2[] {
+  return Array.from({ length: points * 2 }, (_, i) => {
+    const r = i % 2 === 0 ? 1 : inner
+    const a = Math.PI / 2 + (Math.PI * i) / points
+    return [r * Math.cos(a), r * Math.sin(a)] as P2
+  })
+}
+
+function heartProfile(): P2[] {
+  const pts: P2[] = []
+  for (let i = 0; i < 48; i++) {
+    const t = (2 * Math.PI * i) / 48
+    const x = 16 * Math.sin(t) ** 3
+    const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)
+    pts.push([x / 17, y / 17 + 0.15])
+  }
+  return pts.reverse() // the parametric curve runs clockwise
+}
+
+function gearProfile(teeth = 12): P2[] {
+  const pts: P2[] = []
+  const s = (2 * Math.PI) / teeth
   for (let i = 0; i < teeth; i++) {
-    const a = (2 * Math.PI / teeth) * i
-    const x1 = 28 + 10 * Math.cos(a)
-    const y1 = 28 + 10 * Math.sin(a)
-    const x2 = 28 + 15 * Math.cos(a - 0.15)
-    const y2 = 28 + 15 * Math.sin(a - 0.15)
-    const x3 = 28 + 15 * Math.cos(a + 0.15)
-    const y3 = 28 + 15 * Math.sin(a + 0.15)
-    paths.push(
-      <line key={`t1-${i}`} x1={x1} y1={y1} x2={x2} y2={y2} stroke={color} stroke-width="4" stroke-linecap="round" />,
-      <line key={`t2-${i}`} x1={x1} y1={y1} x2={x3} y2={y3} stroke={color} stroke-width="4" stroke-linecap="round" />,
-    )
+    for (const [f, r] of [[0, 0.78], [0.18, 1], [0.5, 1], [0.68, 0.78]] as const) {
+      pts.push([r * Math.cos(s * (i + f)), r * Math.sin(s * (i + f))])
+    }
   }
+  return pts
+}
+
+function icosahedronFaces(): Face[] {
+  const p = (1 + Math.sqrt(5)) / 2
+  const v: V3[] = [[0, 1, p], [0, 1, -p], [0, -1, p], [0, -1, -p], [1, p, 0], [1, -p, 0], [-1, p, 0], [-1, -p, 0], [p, 0, 1], [p, 0, -1], [-p, 0, 1], [-p, 0, -1]]
+  const edge = (i: number, j: number) => Math.abs(Math.hypot(...sub(v[i], v[j])) - 2) < 1e-6
+  const faces: Face[] = []
+  for (let a = 0; a < 12; a++) {
+    for (let b = a + 1; b < 12; b++) {
+      for (let c = b + 1; c < 12; c++) {
+        if (!edge(a, b) || !edge(b, c) || !edge(a, c)) continue
+        let tri: V3[] = [v[a], v[b], v[c]]
+        if (dot(cross(sub(tri[1], tri[0]), sub(tri[2], tri[0])), sum(tri)) < 0) tri = [tri[0], tri[2], tri[1]]
+        faces.push({ pts: tri })
+      }
+    }
+  }
+  return faces
+}
+
+const square: P2[] = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+const hole = (n: number, r: number): P2[] => circle(n, r).reverse()
+
+const MODELS: Partial<Record<ShapeKind, () => Face[]>> = {
+  box: () => prism(square, 0, 1.25),
+  cylinder: () => prism(circle(32), 0, 1.3),
+  sphere: () => sphereFaces(-1, 1),
+  cone: () => revolve([[1, 0], [0, 1.9]], 32),
+  torus: () => torusFaces(),
+  wedge: () => xzPrism([[-1, 0], [1, 0], [-1, 1.3]]), // tall at −X, slope down toward +X
+  pyramid: () => [
+    { pts: square.map(([x, y]): V3 => [x, y, 0]).reverse() },
+    ...square.map((a, i) => { const b = square[(i + 1) % 4]; return { pts: [[a[0], a[1], 0], [b[0], b[1], 0], [0, 0, 1.8]] as V3[] } }),
+  ],
+  tube: () => prism(circle(32), 0, 1.5, [hole(32, 0.72)]),
+  halfSphere: () => sphereFaces(0, 1),
+  paraboloid: () => revolve(Array.from({ length: 12 }, (_, i) => { const r = 1 - i / 11; return [r, 1.7 * (1 - r * r)] as P2 }), 28),
+  roof: () => xzPrism([[-1, 0], [1, 0], [0, 1.1]]),
+  polygon: () => prism(circle(6, 1, Math.PI / 6), 0, 1.2),
+  star: () => prism(starProfile(5, 0.45), 0, 0.55),
+  heart: () => prism(heartProfile(), 0, 0.5),
+  roundRoof: () => xzPrism(Array.from({ length: 17 }, (_, i) => [Math.cos((Math.PI * i) / 16), Math.sin((Math.PI * i) / 16)] as P2)),
+  icosahedron: () => icosahedronFaces(),
+  gear: () => prism(gearProfile(12), 0, 0.5, [hole(16, 0.25)]),
+  arrow: () => prism([[-1, -0.25], [0.15, -0.25], [0.15, -0.7], [1, 0], [0.15, 0.7], [0.15, 0.25], [-1, 0.25]], 0, 0.35),
+  nut: () => prism(circle(6, 1, Math.PI / 6), 0, 0.75, [hole(24, 0.5)]),
+  screw: () => [
+    ...revolve([[0.38, 0], [0.38, 1.6]], 24, true, false),
+    ...helixTube(5, 0.4, 0.07, 0.12, 1.5, 120, 6),
+    ...prism(circle(6, 0.85, Math.PI / 6), 1.6, 2.05),
+  ],
+  spring: () => helixTube(5, 0.8, 0.16, 0.16, 1.9, 140, 10),
+}
+
+function textIcon(color: string): React.ReactNode {
   return (
     <>
-      <circle cx="28" cy="28" r="10" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      <circle cx="28" cy="28" r="4" fill="none" stroke={colorStroke} stroke-width={strokeW} />
-      {paths}
+      <rect x="10" y="14" width="36" height="28" rx="3" fill={color} stroke={shade(color, 10)} strokeWidth={1.2} />
+      <text x="28" y="34" textAnchor="middle" fontSize="14" fontWeight="bold" fill={shade(color, 90)} fontFamily="system-ui">A</text>
     </>
   )
 }
 
-function arrowIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  return (
-    <polygon points="14,36 14,24 24,24 24,14 38,28 24,42 24,32 14,32" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-  )
-}
+const cache = new Map<string, React.ReactNode>()
 
-function textIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  return (
-    <>
-      <rect x="10" y="14" width="36" height="28" rx="3" fill={color} stroke={colorStroke} stroke-width={strokeW} />
-      <text x="28" y="34" textAnchor="middle" fontSize="14" fontWeight="bold" fill={colorDark} fontFamily="system-ui">A</text>
-    </>
-  )
-}
-
-function meshIcon(color: string, colorDark: string, colorStroke: string): React.ReactNode {
-  // Wireframe cube
-  const f = [
-    { x: 16, y: 16 }, { x: 36, y: 16 },
-    { x: 36, y: 36 }, { x: 16, y: 36 },
-  ] // front
-  const b = [
-    { x: 22, y: 10 }, { x: 42, y: 10 },
-    { x: 42, y: 30 }, { x: 22, y: 30 },
-  ] // back
-  const fStr = f.map(p => `${p.x},${p.y}`).join(' ')
-  const bStr = b.map(p => `${p.x},${p.y}`).join(' ')
-  const lines: React.ReactNode[] = [
-    <polygon key="front" points={fStr} fill={color} stroke={colorStroke} stroke-width={strokeW} />,
-    <polygon key="back" points={bStr} fill={colorDark} stroke={colorStroke} stroke-width={strokeW} />,
-  ]
-  for (let i = 0; i < 4; i++) {
-    lines.push(
-      <line key={`edge-${i}`} x1={f[i].x} y1={f[i].y} x2={b[i].x} y2={b[i].y} stroke={colorStroke} stroke-width="0.8" />,
-    )
-  }
-  return <>{lines}</>
-}
-
-const ICONS: Record<ShapeKind, (color: string) => React.ReactNode> = {
-  box: (c) => {
-    const d = shade(c, -30), dd = shade(c, -60), s = shade(c, 10)
-    return faces(c, d, dd, s)
-  },
-  cylinder: (c) => {
-    const d = shade(c, -30), dd = shade(c, -60), s = shade(c, 10)
-    return cylinderIcon(c, d, dd, s)
-  },
-  sphere: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return sphereIcon(c, d, s)
-  },
-  cone: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return coneIcon(c, d, s)
-  },
-  torus: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return torusIcon(c, d, s)
-  },
-  wedge: (c) => {
-    const d = shade(c, -30), dd = shade(c, -60), s = shade(c, 10)
-    return wedgeIcon(c, d, dd, s)
-  },
-  pyramid: (c) => {
-    const d = shade(c, -30), dd = shade(c, -60), s = shade(c, 10)
-    return pyramidIcon(c, d, dd, s)
-  },
-  tube: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return tubeIcon(c, d, s)
-  },
-  halfSphere: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return halfSphereIcon(c, d, s)
-  },
-  paraboloid: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return paraboloidIcon(c, d, s)
-  },
-  roof: (c) => {
-    const d = shade(c, -30), dd = shade(c, -60), s = shade(c, 10)
-    return roofIcon(c, d, dd, s)
-  },
-  polygon: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return polygonIcon(c, d, s)
-  },
-  star: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return starIcon(c, d, s)
-  },
-  heart: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return heartIcon(c, d, s)
-  },
-  roundRoof: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return roundRoofIcon(c, d, s)
-  },
-  icosahedron: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return icosahedronIcon(c, d, s)
-  },
-  gear: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return gearIcon(c, d, s)
-  },
-  arrow: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return arrowIcon(c, d, s)
-  },
-  screw: (c) => {
-    const d = shade(c, -30)
-    return (
-      <svg viewBox="0 0 56 56" width={56} height={56}>
-        <polygon points="16,8 40,8 44,15 12,15" fill={c} stroke={d} strokeWidth={1.5} />
-        <rect x={22} y={15} width={12} height={34} fill={c} stroke={d} strokeWidth={1.5} />
-        {[19, 25, 31, 37, 43].map((y) => (
-          <line key={y} x1={22} y1={y} x2={34} y2={y + 3} stroke={d} strokeWidth={1.5} />
-        ))}
-      </svg>
-    )
-  },
-  nut: (c) => {
-    const d = shade(c, -30)
-    return (
-      <svg viewBox="0 0 56 56" width={56} height={56}>
-        <polygon points="28,8 45,18 45,38 28,48 11,38 11,18" fill={c} stroke={d} strokeWidth={1.5} />
-        <circle cx={28} cy={28} r={8} fill="#ffffff" stroke={d} strokeWidth={1.5} />
-      </svg>
-    )
-  },
-  spring: (c) => {
-    const d = shade(c, -30)
-    return (
-      <svg viewBox="0 0 56 56" width={56} height={56}>
-        <path d="M14 46 C 42 44, 42 40, 14 38 C 42 36, 42 32, 14 30 C 42 28, 42 24, 14 22 C 42 20, 42 16, 14 14 C 42 12, 42 10, 28 9"
-          fill="none" stroke={c} strokeWidth={4} strokeLinecap="round" />
-        <path d="M14 46 C 42 44, 42 40, 14 38" fill="none" stroke={d} strokeWidth={1} />
-      </svg>
-    )
-  },
-  text: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return textIcon(c, d, s)
-  },
-  mesh: (c) => {
-    const d = shade(c, -30), s = shade(c, 10)
-    return meshIcon(c, d, s)
-  },
-}
-
-/** Renders the icon for a shape kind as a real React SVG element. */
+/** Renders the icon for a shape kind as an SVG element (projected once per kind + colour). */
 export function ShapeIcon({ kind, color }: { kind: ShapeKind; color: string }): React.ReactElement {
-  const draw = ICONS[kind]
-  if (!draw) return <></>
+  const key = `${kind}|${color}`
+  let body = cache.get(key)
+  if (body === undefined) {
+    const model = kind === 'mesh' ? MODELS.box : MODELS[kind]
+    body = kind === 'text' ? textIcon(color) : model ? renderFaces(model(), color) : null
+    cache.set(key, body)
+  }
   return (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56" width="56" height="56">
-      {draw(color)}
+      {body}
     </svg>
   )
 }

@@ -17,8 +17,8 @@ export const def: ShapeDef = {
     const segments = int(params, 'segments', 32, 4)
     const [w, d, h] = size
     const r = Math.max(w, d) / 2
-    // Full sphere centered so its bottom is at z=0, then trim below z=0.
-    const sphere = Manifold.sphere(r, segments).translate([0, 0, r])
+    // Sphere centred at the origin; trim everything below z=0 → dome up, flat side down.
+    const sphere = Manifold.sphere(r, segments)
     const cutter = Manifold.cube([w + 2 * r, d + 2 * r, r + 1], true)
       .translate([0, 0, -(r + 1) / 2])
     const m = sphere.subtract(cutter)

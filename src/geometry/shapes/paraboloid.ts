@@ -18,14 +18,14 @@ export const def: ShapeDef = {
     const segments = int(params, 'segments', 32, 4)
     // Sample y = x² from x=0..1, then close the contour along the axis and base.
     const n = 32
-    const pts: [number, number][] = []
-    for (let i = 0; i <= n; i++) {
-      const x = i / n
-      pts.push([x * x, x]) // (x², x): in manifold revolve space Y is the axis
+    // Profile (radius, height) of z = 1 − r²: wide flat base at z=0, rounded point at z=1.
+    // In revolve space X is the radius and Y the axis (becomes Z).
+    const pts: [number, number][] = [[0, 0]]
+    for (let i = 0; i < n; i++) {
+      const r = 1 - i / n
+      pts.push([r, 1 - r * r])
     }
-    // Close: go back down the axis at x=0 from y=1 to y=0, then along base to (0,0).
     pts.push([0, 1])
-    pts.push([0, 0])
     const cs = contour(wasm, pts)
     const m = Manifold.revolve(cs, segments)
     return applyMirror(fitToSize(m, size), params)

@@ -18,10 +18,17 @@ export const def: ShapeDef = {
     const sides = int(params, 'sides', 32, 3)
     const [w, d, h] = size
     const r = w / 2
-    // Semicircle in XZ: circle of radius r centered at (0, r) so its bottom
-    // touches z=0 and the flat side is horizontal at z=0.
-    const cs = CrossSection.circle(r, sides).translate(0, r)
-    const m = cs.extrude(d)
+    // Semicircle (upper half of a circle) in the profile plane, extruded, then rotated +90° about X
+    // so the profile's up becomes Z and the extrusion runs along Y: flat side down at z=0.
+    const circle = CrossSection.circle(r, sides * 2)
+    const upper = CrossSection.square([2 * r + 2, r + 1]).translate([-(r + 1), 0])
+    const cs = circle.intersect(upper)
+    circle.delete()
+    upper.delete()
+    const ext = cs.extrude(d)
+    cs.delete()
+    const m = ext.rotate([90, 0, 0])
+    ext.delete()
     return applyMirror(fitToSize(m, size), params)
   },
 }

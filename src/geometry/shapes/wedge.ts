@@ -23,8 +23,8 @@ export const def: ShapeDef = {
     ]
     const cs = contour(wasm, tri)
     let m = cs.extrude(d) // now w×d×h, but slope is along X with flat bottom
-    // Rotate -90° about Y so the triangle stands in XZ (slope along +X, up in Z).
-    m = m.rotate([0, -90, 0])
+    // Rotate +90° about X: profile Y (up) → Z, extrusion → Y. Tall side at −X, slope down toward +X.
+    m = m.rotate([90, 0, 0])
     return applyMirror(fitToSize(m, size), params)
   },
 }

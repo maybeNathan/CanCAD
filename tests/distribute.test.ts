@@ -145,9 +145,9 @@ describe('distributeNodes — gaps', () => {
     }
   })
 
-  it('applies a negative gap when objects overlap', () => {
-    // 3 boxes of width 10 at x = 0, 8, 16 → span (−5..21) = 26, total widths 30
-    // → gap = (26 − 30) / 2 = −2 (they overlap evenly).
+  it('overlapping parts are spread out with 5 mm gaps from the first one (gaps mode)', () => {
+    // 3 boxes of width 10 at x = 0, 8, 16 overlap → keeping the ends would leave them overlapping,
+    // so they are chained from the first: a stays at 0, b at 15, c at 30.
     const pos: Record<string, Vec3> = { a: [0, 0, 0], b: [8, 0, 0], c: [16, 0, 0] }
     const doc = docWith(
       (['a', 'b', 'c'] as const).map((id) => shape(id, 'box', [10, 10, 10], { position: pos[id] })),
@@ -156,10 +156,23 @@ describe('distributeNodes — gaps', () => {
     const bboxes: Record<string, { min: Vec3; max: Vec3 }> = {}
     for (const id of ['a', 'b', 'c']) bboxes[id] = bbOf(pos[id], [10, 10, 10])
     const d = distributeNodes(doc, ['a', 'b', 'c'], 0, 'gaps', bboxes)
-    // First and last stay; middle center = 0 + (10+10)/2 + (−2) = 8.
     expect(Math.abs(d.nodes['a'].transform.position[0] - 0)).toBeLessThan(EPS)
-    expect(Math.abs(d.nodes['c'].transform.position[0] - 16)).toBeLessThan(EPS)
-    expect(Math.abs(d.nodes['b'].transform.position[0] - 8)).toBeLessThan(EPS)
+    expect(Math.abs(d.nodes['b'].transform.position[0] - 15)).toBeLessThan(EPS)
+    expect(Math.abs(d.nodes['c'].transform.position[0] - 30)).toBeLessThan(EPS)
+  })
+
+  it('clustered parts are spread out in centers mode too', () => {
+    // all three on top of each other at x = 0 → centers mode has no span to work with
+    const pos: Record<string, Vec3> = { a: [0, 0, 0], b: [0, 0, 0], c: [0, 0, 0] }
+    const doc = docWith(
+      (['a', 'b', 'c'] as const).map((id) => shape(id, 'box', [10, 10, 10], { position: pos[id] })),
+      ['a', 'b', 'c'],
+    )
+    const bboxes: Record<string, { min: Vec3; max: Vec3 }> = {}
+    for (const id of ['a', 'b', 'c']) bboxes[id] = bbOf(pos[id], [10, 10, 10])
+    const d = distributeNodes(doc, ['a', 'b', 'c'], 0, 'centers', bboxes)
+    const xs = ['a', 'b', 'c'].map((id) => d.nodes[id].transform.position[0]).sort((p, q) => p - q)
+    expect(xs).toEqual([0, 15, 30])
   })
 })
 

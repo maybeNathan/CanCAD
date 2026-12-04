@@ -598,6 +598,9 @@ export function alignNodes(
 // world bbox, so rotated nodes and groups work via their world bboxes.
 // Identity-preserving: only the distributed nodes get new objects.
 // Fewer than 3 nodes (with bboxes) → returns the doc unchanged.
+/** Gap used when Distribute has to spread overlapping parts apart (mm). */
+export const DISTRIBUTE_SPREAD_GAP = 5
+
 export function distributeNodes(
   doc: Doc,
   ids: string[],
@@ -614,30 +617,48 @@ export function distributeNodes(
   const last = sorted[sorted.length - 1]
   const touched = new Set(sorted.map((it) => it.id))
   const d = shallowCopy(doc, touched)
+  const width = (it: (typeof sorted)[number]) => it.b.max[axis] - it.b.min[axis]
+
+  // 1. Normal distribution: the outermost two stay put, the rest are spaced between them.
+  const delta = new Map<string, number>(sorted.map((it) => [it.id, 0]))
   if (mode === 'centers') {
     const step = (last.center - first.center) / (sorted.length - 1)
-    for (let i = 0; i < sorted.length; i++) {
-      const it = sorted[i]
-      const target = first.center + i * step
-      d.nodes[it.id].transform.position[axis] = round3(d.nodes[it.id].transform.position[axis] + (target - it.center))
-    }
+    sorted.forEach((it, i) => delta.set(it.id, first.center + i * step - it.center))
   } else {
-    let totalWidth = 0
-    for (const it of sorted) totalWidth += it.b.max[axis] - it.b.min[axis]
-    const gap = (last.b.max[axis] - first.b.min[axis] - totalWidth) / (sorted.length - 1)
-    // Chain centers so the empty space between every consecutive pair is
-    // exactly `gap`. Track each node's *moved* center (the first stays at its
-    // original center) so the chain accumulates correctly.
-    const centers = sorted.map((it) => it.center)
+    const totalW = sorted.reduce((acc, it) => acc + width(it), 0)
+    const gap = (last.b.max[axis] - first.b.min[axis] - totalW) / (sorted.length - 1)
+    // chain from the first part so every consecutive pair has exactly `gap` between them
+    let edge = first.b.max[axis]
     for (let i = 1; i < sorted.length - 1; i++) {
       const it = sorted[i]
-      const prevW = sorted[i - 1].b.max[axis] - sorted[i - 1].b.min[axis]
-      const w = it.b.max[axis] - it.b.min[axis]
-      const targetCenter = centers[i - 1] + (prevW + w) / 2 + gap
-      const delta = targetCenter - it.center
-      d.nodes[it.id].transform.position[axis] = round3(d.nodes[it.id].transform.position[axis] + delta)
-      centers[i] = it.center + delta // moved center for the next link
+      delta.set(it.id, edge + gap - it.b.min[axis])
+      edge = edge + gap + width(it)
     }
+  }
+
+  // 2. If that leaves parts colliding (their boxes overlap in all three axes — e.g. parts that
+  //    were stacked or clustered), there was no room between the ends: spread them out instead,
+  //    chaining from the first part with DISTRIBUTE_SPREAD_GAP between neighbours.
+  const moved = sorted.map((it) => {
+    const dv = delta.get(it.id) ?? 0
+    const min = [...it.b.min] as Vec3, max = [...it.b.max] as Vec3
+    min[axis] += dv; max[axis] += dv
+    return { min, max }
+  })
+  const eps = 1e-6
+  const collide = moved.some((p, i) => moved.some((q, j) => j > i && [0, 1, 2].every((k) => p.min[k] < q.max[k] - eps && q.min[k] < p.max[k] - eps)))
+  if (collide) {
+    let edge = first.b.max[axis]
+    for (let i = 1; i < sorted.length; i++) {
+      const it = sorted[i]
+      delta.set(it.id, edge + DISTRIBUTE_SPREAD_GAP - it.b.min[axis])
+      edge = edge + DISTRIBUTE_SPREAD_GAP + width(it)
+    }
+  }
+
+  for (const it of sorted) {
+    const dv = delta.get(it.id) ?? 0
+    if (dv !== 0) d.nodes[it.id].transform.position[axis] = round3(d.nodes[it.id].transform.position[axis] + dv)
   }
   return d
 }

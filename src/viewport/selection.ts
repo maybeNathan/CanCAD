@@ -15,7 +15,7 @@ export interface ViewportSelection {
 }
 
 export function createSelection(scene: ViewportScene): ViewportSelection {
-  const { canvas, camera, objectsRoot, controls } = scene
+  const { canvas, objectsRoot, controls } = scene
   const raycaster = new THREE.Raycaster()
   let disposed = false
 
@@ -28,7 +28,7 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
 
   const pickMeshes = (e: PointerEvent): THREE.Object3D[] => {
     setPointer(e)
-    raycaster.setFromCamera(pointer, camera)
+    raycaster.setFromCamera(pointer, scene.camera) // live (ortho-aware)
     const hits = raycaster.intersectObjects(objectsRoot.children, false)
     // Return only the actual mesh objects (skip line/edge overlays).
     return hits.map((h) => h.object as THREE.Mesh)
@@ -125,8 +125,8 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
     container.querySelectorAll('.bf-marquee').forEach((el) => el.remove())
   }
 
-  const finishMarquee = (e: PointerEvent, toggle: boolean): void => {
-    const ds = dragState!
+  // `ds` is passed in: onPointerUp clears dragState before finishing (so a throw can't strand it).
+  const finishMarquee = (ds: NonNullable<typeof dragState>, e: PointerEvent, toggle: boolean): void => {
     const doc = useStore.getState().doc
     const rect = container.getBoundingClientRect()
     const minX = Math.min(ds.startX, e.clientX) - rect.left
@@ -148,7 +148,7 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
       const cx = (bb.min[0] + bb.max[0]) / 2
       const cy = (bb.min[1] + bb.max[1]) / 2
       const cz = (bb.min[2] + bb.max[2]) / 2
-      const v = new THREE.Vector3(cx, cy, cz).project(camera)
+      const v = new THREE.Vector3(cx, cy, cz).project(scene.camera) // live (ortho-aware)
       if (!isFinite(v.x) || !isFinite(v.y)) continue
       const px = ((v.x + 1) / 2) * rect.width
       const py = ((1 - v.y) / 2) * rect.height
@@ -195,7 +195,7 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
     const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -baseZ)
 
     setPointer(e)
-    raycaster.setFromCamera(pointer, camera)
+    raycaster.setFromCamera(pointer, scene.camera) // live (ortho-aware)
     const hitPoint = new THREE.Vector3()
     raycaster.ray.intersectPlane(plane, hitPoint)
 
@@ -214,7 +214,7 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
     const ds = dragState!
     if (ds.mode !== 'move') return
     setPointer(e)
-    raycaster.setFromCamera(pointer, camera)
+    raycaster.setFromCamera(pointer, scene.camera) // live (ortho-aware)
     const cur = new THREE.Vector3()
     if (!raycaster.ray.intersectPlane(ds.plane, cur)) return
     const dx = cur.x - ds.hitPoint.x
@@ -347,7 +347,7 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
         useStore.getState().clearSelection()
       }
     } else if (ds.mode === 'marquee') {
-      try { finishMarquee(e, ds.toggle) } finally { removeMarquees() }
+      try { finishMarquee(ds, e, ds.toggle) } finally { removeMarquees() }
     } else if (ds.mode === 'move') {
       useStore.getState().endInteraction()
     }

@@ -208,7 +208,7 @@ const LINE_GEO = new THREE.BufferGeometry().setFromPoints([
 const ARC_COLORS: Record<string, number> = { rz: 0x1e88ff, rx: 0xe8562a, ry: 0x27ae60 }
 
 export function createHandles(scene: ViewportScene): ViewportHandles {
-  const { scene: threeScene, camera, controls, canvas } = scene
+  const { scene: threeScene, controls, canvas } = scene
   const container = canvas.parentElement as HTMLElement
   const raycaster = new THREE.Raycaster()
   let disposed = false
@@ -667,7 +667,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
   const heightPlaneNormal = (base: DragBase): THREE.Vector3 => {
     const hWorld = new THREE.Vector3(0, 0, base.size[2]).applyQuaternion(base.quat)
     hWorld.x += base.position[0]; hWorld.y += base.position[1]; hWorld.z += base.position[2]
-    camera.getWorldDirection(camDirTmp)
+    scene.camera.getWorldDirection(camDirTmp)
     const n = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 0, 1), camDirTmp)
     if (n.lengthSq() < 1e-8) n.set(1, 0, 0)
     n.normalize()

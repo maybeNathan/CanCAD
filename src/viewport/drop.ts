@@ -90,11 +90,11 @@ function overlapsAny(cx: number, cy: number, hw: number, hd: number): boolean {
 export function placeNewShape(kind: ShapeKind, scene: ViewportScene): string | null {
   const def = SHAPES[kind]
   if (!def) return null
-  const { canvas, camera } = scene
+  const { canvas } = scene
   const wp = wpApi(scene)
 
   const raycaster = new THREE.Raycaster()
-  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera)
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), scene.camera)
 
   // Compute the base point + placement rotation on the active plane.
   let basePos: Vec3
@@ -191,7 +191,7 @@ export function createDropHandlers(scene: ViewportScene): {
   onDragOver: (e: DragEvent) => void
   onDrop: (e: DragEvent) => void
 } {
-  const { canvas, camera, objectsRoot } = scene
+  const { canvas, objectsRoot } = scene
 
   const onDragOver = (e: DragEvent): void => {
     if (!e.dataTransfer) return
@@ -218,7 +218,7 @@ export function createDropHandlers(scene: ViewportScene): {
       const px = ((e.clientX - rect.left) / rect.width) * 2 - 1
       const py = -((e.clientY - rect.top) / rect.height) * 2 + 1
       const raycaster = new THREE.Raycaster()
-      raycaster.setFromCamera(new THREE.Vector2(px, py), camera)
+      raycaster.setFromCamera(new THREE.Vector2(px, py), scene.camera)
       const p = new THREE.Vector3()
       const hit = raycaster.ray.intersectPlane(
         new THREE.Plane(new THREE.Vector3(...frame.normal), -new THREE.Vector3(...frame.normal).dot(new THREE.Vector3(...frame.origin))),
@@ -236,7 +236,7 @@ export function createDropHandlers(scene: ViewportScene): {
     const rect = canvas.getBoundingClientRect()
     const px = ((e.clientX - rect.left) / rect.width) * 2 - 1
     const py = -((e.clientY - rect.top) / rect.height) * 2 + 1
-    raycaster.setFromCamera(new THREE.Vector2(px, py), camera)
+    raycaster.setFromCamera(new THREE.Vector2(px, py), scene.camera)
 
     // First: existing meshes.
     let x = 0

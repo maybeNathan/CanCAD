@@ -199,13 +199,25 @@ export interface ViewportHandles {
 }
 
 const HANDLE_GEO = new THREE.SphereGeometry(1, 12, 12)
-const CONE_GEO = new THREE.ConeGeometry(1, 2.2, 12)
+const CONE_GEO = new THREE.ConeGeometry(1, 2.2, 12).rotateX(Math.PI / 2) // three's cones point +Y; the scene is Z-up
 const LINE_GEO = new THREE.BufferGeometry().setFromPoints([
   new THREE.Vector3(0, 0, 0),
   new THREE.Vector3(0, 0, 1),
 ])
 
 const ARC_COLORS: Record<string, number> = { rz: 0x1e88ff, rx: 0xe8562a, ry: 0x27ae60 }
+// Rotation arcs sit OUTSIDE the part: radius = half the bbox diagonal in the arc's plane + this
+// many pixels; the grip is in the arc's middle. Lift cone floats this many pixels above the top.
+const ARC_MARGIN_PX = 26
+const ARC_HALF_SPAN = (24 * Math.PI) / 180
+const ARC_WIDTH_PX = 3
+const LIFT_OFFSET_PX = 30
+// Arc plane bases (ring geometry lives in its own XY plane) and grip angle in that plane.
+const ARC_SETUP: Record<'rz' | 'rx' | 'ry', { basis: THREE.Matrix4; angle: number }> = {
+  rz: { basis: new THREE.Matrix4(), angle: (225 * Math.PI) / 180 }, // XY plane at z=0, toward −X −Y
+  rx: { basis: new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)), angle: (45 * Math.PI) / 180 }, // YZ plane at −X face, back-top (upper left on screen)
+  ry: { basis: new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)), angle: (45 * Math.PI) / 180 }, // XZ plane, right-top
+}
 
 export function createHandles(scene: ViewportScene): ViewportHandles {
   const { scene: threeScene, controls, canvas } = scene
@@ -222,6 +234,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
   const tmpV = new THREE.Vector3()
   const camDirTmp = new THREE.Vector3()
 
+  const arcs = new Map<'rz' | 'rx' | 'ry', THREE.Mesh>()
   const state = {
     nodeId: '' as string,
     mode: '' as '' | 'single' | 'group',
@@ -358,6 +371,8 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
 
   const clearHandles = (): void => {
     for (const m of state.meshes) root.remove(m)
+    for (const a of arcs.values()) { root.remove(a); a.geometry.dispose(); (a.material as THREE.Material).dispose() }
+    arcs.clear()
     state.meshes = []
     state.handles = []
     state.meshByKind.clear()
@@ -396,14 +411,22 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
       mk('ex1', [0, d / 2, 0])
       mk('ey0', [-w / 2, 0, 0])
       mk('ey1', [w / 2, 0, 0])
-      // Height handle: top center, slightly above the top face.
-      mk('h', [0, 0, h + 0.5])
-      // Lift cone: black cone above the height handle.
-      mk('lift', [0, 0, h + 1.2 + Math.max(0.5, w * 0.15)], CONE_GEO, 0x222222)
-      // Rotation arcs: colored spheres near the bbox.
-      mk('rz', [0, 0, h + 2.6 + Math.max(0.5, w * 0.15)], HANDLE_GEO, ARC_COLORS.rz)
-      mk('rx', [w / 2 + 0.8, 0, h * 0.5], HANDLE_GEO, ARC_COLORS.rx)
-      mk('ry', [0, d / 2 + 0.8, h * 0.5], HANDLE_GEO, ARC_COLORS.ry)
+      // Height handle: on the top face centre. Lift cone: straight up, a fixed pixel distance above it.
+      mk('h', [0, 0, h])
+      mk('lift', [0, 0, h], CONE_GEO, 0x222222)
+      // Rotation grips sit on arcs outside the part (positions are set per frame in layout()).
+      for (const k of ['rz', 'rx', 'ry'] as const) {
+        mk(k, [0, 0, 0], HANDLE_GEO, ARC_COLORS[k])
+        const arc = new THREE.Mesh(
+          new THREE.BufferGeometry(),
+          new THREE.MeshBasicMaterial({ color: ARC_COLORS[k], transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false, depthWrite: false }),
+        )
+        arc.renderOrder = 905
+        arc.raycast = () => {}
+        arc.userData.r = -1
+        root.add(arc)
+        arcs.set(k, arc)
+      }
     }
 
     if (state.mode === 'group' && state.groupBox) {
@@ -463,6 +486,35 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     }
     const scale = worldPerPixel * HANDLE_PX
 
+    // Rotation arcs + grips: outside the bbox, sized in pixels so they never crowd the part.
+    if (s && state.mode !== 'group') {
+      const [w, d, h] = state.base?.size ?? s.size
+      const margin = ARC_MARGIN_PX * worldPerPixel, half = (ARC_WIDTH_PX / 2) * worldPerPixel
+      const geom: Record<'rz' | 'rx' | 'ry', { center: THREE.Vector3; r: number }> = {
+        rz: { center: new THREE.Vector3(0, 0, 0), r: Math.hypot(w, d) / 2 + margin },
+        rx: { center: new THREE.Vector3(-w / 2, 0, h / 2), r: Math.hypot(d, h) / 2 + margin },
+        ry: { center: new THREE.Vector3(0, -d / 2, h / 2), r: Math.hypot(w, h) / 2 + margin },
+      }
+      for (const k of ['rz', 'rx', 'ry'] as const) {
+        const { center, r } = geom[k]
+        const { basis, angle } = ARC_SETUP[k]
+        const grip = new THREE.Vector3(r * Math.cos(angle), r * Math.sin(angle), 0).applyMatrix4(basis).add(center)
+        const gm = state.meshByKind.get(k) ?? state.meshes.find((m) => m.userData.handle.kind === k)
+        if (gm) gm.userData.handle.local.copy(grip)
+        const arc = arcs.get(k)
+        if (!arc) continue
+        if (Math.abs(arc.userData.r - r) > 0.01 * r || Math.abs((arc.userData.half ?? 0) - half) > 0.05 * half) {
+          arc.geometry.dispose()
+          arc.geometry = new THREE.RingGeometry(r - half, r + half, 24, 1, angle - ARC_HALF_SPAN, 2 * ARC_HALF_SPAN)
+          arc.userData.r = r
+          arc.userData.half = half
+        }
+        const qb = new THREE.Quaternion().setFromRotationMatrix(basis)
+        arc.quaternion.copy(q).multiply(qb)
+        arc.position.copy(center).applyQuaternion(q).add(new THREE.Vector3(p[0], p[1], p[2]))
+      }
+    }
+
     state.handles = []
     state.meshByKind.clear()
     for (const mesh of state.meshes) {
@@ -472,6 +524,10 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
       const world = state.mode === 'group'
         ? new THREE.Vector3(hd.local.x, hd.local.y, hd.local.z)
         : new THREE.Vector3(hd.local.x, hd.local.y, hd.local.z).applyQuaternion(q).add(new THREE.Vector3(p[0], p[1], p[2]))
+      if (hd.kind === 'lift' && state.mode !== 'group') {
+        world.add(new THREE.Vector3(0, 0, LIFT_OFFSET_PX * worldPerPixel).applyQuaternion(q))
+        mesh.quaternion.copy(q)
+      }
       mesh.position.copy(world)
       mesh.scale.setScalar(isResizeKind(hd.kind) ? (scale * RESIZE_HANDLE_PX) / HANDLE_PX : scale)
       state.meshByKind.set(hd.kind, mesh)
@@ -533,6 +589,8 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
       const mat = mesh.material as THREE.MeshBasicMaterial
       mat.color.setHex(color)
     }
+    const arc = arcs.get(kind as 'rz' | 'rx' | 'ry')
+    if (arc) (arc.material as THREE.MeshBasicMaterial).color.setHex(color)
   }
 
   // ---------- Hover ----------
@@ -664,14 +722,28 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     }
   }
 
-  const heightPlaneNormal = (base: DragBase): THREE.Vector3 => {
-    const hWorld = new THREE.Vector3(0, 0, base.size[2]).applyQuaternion(base.quat)
-    hWorld.x += base.position[0]; hWorld.y += base.position[1]; hWorld.z += base.position[2]
+  // Vertical drag plane for height / lift: contains world Z and FACES the camera (normal = the
+  // camera's horizontal viewing direction). The old normal (Z × viewDir) put the plane edge-on to
+  // the camera, so rays hit it at grazing angles → inverted, exaggerated height drags.
+  const heightPlaneNormal = (_base: DragBase): THREE.Vector3 => {
     scene.camera.getWorldDirection(camDirTmp)
-    const n = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 0, 1), camDirTmp)
-    if (n.lengthSq() < 1e-8) n.set(1, 0, 0)
-    n.normalize()
-    return n
+    const n = new THREE.Vector3(camDirTmp.x, camDirTmp.y, 0)
+    if (n.lengthSq() < 1e-6) {
+      // looking straight down: use the camera's screen-up direction projected on XY
+      n.set(0, 1, 0).applyQuaternion(scene.camera.quaternion)
+      n.z = 0
+      if (n.lengthSq() < 1e-6) n.set(0, 1, 0)
+    }
+    return n.normalize()
+  }
+
+  /** Signed angle of v around `axis`, measured in the plane perpendicular to it (right-handed).
+   *  (atan2(v.y, v.x) only works for the Z axis — for X/Y rotations it never changed.) */
+  const angleAround = (axis: THREE.Vector3, v: THREE.Vector3): number => {
+    const ref = Math.abs(axis.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0)
+    const u = ref.sub(axis.clone().multiplyScalar(ref.dot(axis))).normalize()
+    const w = new THREE.Vector3().crossVectors(axis, u)
+    return Math.atan2(v.dot(w), v.dot(u))
   }
 
   const rotationAxisWorld = (kind: string, base: DragBase): THREE.Vector3 => {
@@ -731,11 +803,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
       const axisWorld = rotationAxisWorld(kind, base)
       const center = new THREE.Vector3(base.position[0], base.position[1], base.position[2] + base.size[2] / 2)
       const p = rayToPlanePoint(e, center, axisWorld)
-      if (p) {
-        const v = p.clone().sub(center)
-        v.addScaledVector(axisWorld, -v.dot(axisWorld))
-        state.startAngle = Math.atan2(v.y, v.x)
-      }
+      if (p) state.startAngle = angleAround(axisWorld, p.clone().sub(center))
       state.startAngleDeg = base.rotation[kind === 'rz' ? 2 : kind === 'rx' ? 0 : 1]
     } else if (kind === 'lift') {
       const p = rayToPlanePoint(e, new THREE.Vector3(base.position[0], base.position[1], base.position[2]), heightPlaneNormal(base))
@@ -780,9 +848,7 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
       const center = new THREE.Vector3(base.position[0], base.position[1], base.position[2] + base.size[2] / 2)
       const p = rayToPlanePoint(e, center, axisWorld)
       if (!p) return
-      const v = p.clone().sub(center)
-      v.addScaledVector(axisWorld, -v.dot(axisWorld))
-      let deltaDeg = ((Math.atan2(v.y, v.x) - state.startAngle) / DEG2RAD + 540) % 360 - 180
+      let deltaDeg = ((angleAround(axisWorld, p.clone().sub(center)) - state.startAngle) / DEG2RAD + 540) % 360 - 180
       if (e.shiftKey) {
         deltaDeg = Math.round(deltaDeg) // Shift: 1° steps
       } else if (rotateStep > 0) {

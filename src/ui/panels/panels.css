@@ -170,8 +170,11 @@
   border-bottom: 1px solid var(--bf-border);
   background: #ffffff;
   flex-shrink: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
+  /* overflow must stay visible: overflow-x:auto forces overflow-y to clip, which hid every
+     toolbar dropdown (Export, Open, More, Canvas) below the 48 px bar. */
+  overflow: visible;
+  position: relative;
+  z-index: 50;
 }
 
 .bf-toolbar-group {

@@ -15,6 +15,13 @@ export default async (page) => {
   await page.getByRole('button', { name: 'Canvas size' }).click()
   const popover = page.locator('[data-bf="canvas-size"]')
   expect(await popover.isVisible(), 'canvas popover should open')
+  // Really on screen (Playwright's isVisible ignores clipping — the toolbar used to clip every dropdown):
+  const onTop = await page.evaluate(() => {
+    const el = document.querySelector('[data-bf="canvas-size"]'), r = el.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height - 12)
+    return !!hit && el.contains(hit)
+  })
+  expect(onTop, 'canvas popover is clipped / hidden behind other UI')
   await page.getByText('256 × 256 (Bambu X1/P1)').click()
   await page.waitForTimeout(300)
   const size = await page.evaluate(() => window.__bf.getState().doc.settings.workplaneSize)

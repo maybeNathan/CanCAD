@@ -828,7 +828,7 @@ export default function Toolbar() {
                       key={p.label}
                       className={`bf-btn${active ? ' bf-btn-accent' : ''}`}
                       style={{ width: '100%', justifyContent: 'flex-start', borderRadius: 3, padding: '5px 10px', border: active ? 'none' : '1px solid #eef1f5', background: active ? undefined : '#fff' }}
-                      onClick={() => setSettings({ workplaneSize: [p.w, p.d] })}
+                      onClick={() => { setSettings({ workplaneSize: [p.w, p.d] }); setCanvasOpen(false) }}
                     >
                       {p.label}
                     </button>

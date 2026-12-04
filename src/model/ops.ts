@@ -1,4 +1,4 @@
-// BoolForge v2 pure doc ops. Every mutating function takes a Doc and returns a
+// CanCAD v2 pure doc ops. Every mutating function takes a Doc and returns a
 // NEW Doc.  Frequently-called ops use identity-preserving shallow copies so
 // unchanged node objects keep their JS identity — this lets WeakMap-based
 // caches in evaluate.ts stay warm across mutations.

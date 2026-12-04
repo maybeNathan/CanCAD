@@ -1,4 +1,4 @@
-// BoolForge — STL import / export.
+// CanCAD — STL import / export.
 // Binary STL: 80-byte header + uint32 triangle count + per-triangle normal
 // (3×float32) + 3 vertices (3×float32) + uint16 attribute.
 // ASCII STL: human-readable "solid … / facet normal … / endloop / endsolid …"
@@ -37,7 +37,7 @@ export function meshFromManifold(m: any): TriMesh {
  * Build a binary STL ArrayBuffer from a TriMesh.
  * `name` is truncated to 79 chars for the header.
  */
-export function exportSTLBinary(mesh: TriMesh, name = 'boolforge'): ArrayBuffer {
+export function exportSTLBinary(mesh: TriMesh, name = 'cancad'): ArrayBuffer {
   const triCount = mesh.indices.length / 3
   const headerLen = 80
   const recordLen = 50 // 12 floats (normal + 3 verts) + uint16
@@ -99,7 +99,7 @@ export function exportSTLBinary(mesh: TriMesh, name = 'boolforge'): ArrayBuffer 
 
 // ── ASCII STL export ────────────────────────────────────────────────────────
 
-export function exportSTLAscii(mesh: TriMesh, name = 'boolforge'): string {
+export function exportSTLAscii(mesh: TriMesh, name = 'cancad'): string {
   const triCount = mesh.indices.length / 3
   const lines: string[] = [`solid ${name}`]
 

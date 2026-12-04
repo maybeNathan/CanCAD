@@ -215,7 +215,7 @@ if (process.env.WRITE_EXAMPLES === '1') {
       for (const ex of EXAMPLES) {
         const doc = ex.build()
         const json = serializeDoc(doc)
-        const fileName = `${ex.meta.id}.boolforge.json`
+        const fileName = `${ex.meta.id}.cancad.json`
         writeFileSync(join(outDir, fileName), json, 'utf-8')
         index.push({
           id: ex.meta.id,

@@ -1,4 +1,4 @@
-// BoolForge B-rep API — THE CONTRACT between the doc model / UI and the OpenCascade worker.
+// CanCAD B-rep API — THE CONTRACT between the doc model / UI and the OpenCascade worker.
 // Implementations are filled in by tasks; signatures change only with orchestrator approval.
 //
 // Model: a node with `fillets` (src/model/types.ts FilletFeature[]) is evaluated by OpenCascade:

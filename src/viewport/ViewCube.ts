@@ -1,4 +1,4 @@
-// BoolForge viewport — 100 px navigation cube (top-right overlay).
+// CanCAD viewport — 100 px navigation cube (top-right overlay).
 // Rendered in its own tiny THREE scene + orthographic camera that mirrors the
 // main camera's orientation each frame. Face click → setView; face hover →
 // highlight. Front = looking toward +Y (camera on −Y); Right = camera on +X.

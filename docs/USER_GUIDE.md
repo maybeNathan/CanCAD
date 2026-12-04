@@ -1,8 +1,8 @@
-# BoolForge User Guide
+# CanCAD User Guide
 
 ## Getting Started
 
-BoolForge is a browser-based CAD app for everyday 3D-print modeling — a Tinkercad replacement. Open the app, and you see a 3D viewport with a grid (the **workplane**, z = 0), a toolbar at top, a shape library and inspector on the right, and an outliner on the left.
+CanCAD is a browser-based CAD app for everyday 3D-print modeling — a Tinkercad replacement. Open the app, and you see a 3D viewport with a grid (the **workplane**, z = 0), a toolbar at top, a shape library and inspector on the right, and an outliner on the left.
 
 All measurements are in **millimetres**. Z is up.
 
@@ -63,7 +63,7 @@ In the Inspector, a group shows its **Size (mm)** as the world bounding box (W/D
 ## Duplicate and Repeat
 
 1. Select an object and press **Ctrl/⌘ + D** to duplicate it (offset by a small amount).
-2. Move the duplicate, then press **Ctrl/⌘ + D** again — BoolForge repeats the same offset, creating evenly-spaced copies. This is Tinkercad's "duplicate and repeat" pattern.
+2. Move the duplicate, then press **Ctrl/⌘ + D** again — CanCAD repeats the same offset, creating evenly-spaced copies. This is Tinkercad's "duplicate and repeat" pattern.
 
 ## Align and Mirror
 
@@ -76,7 +76,7 @@ The **Mirror** section has X, Y, Z buttons to mirror selected objects across the
 
 ## Rounding edges
 
-There are two ways to round edges in BoolForge:
+There are two ways to round edges in CanCAD:
 
 ### Quick edge rounding (per-shape EDGES params)
 
@@ -163,7 +163,7 @@ Use the **Export** dropdown in the toolbar to save your design. Tick **Selected 
 - **3MF** — exports the full document as a 3MF file. 3MF is a modern format that preserves structure and colours.
 - **3MF (COLORS, PER PART)** — exports each top-level object as a separate 3MF file with its colour preserved. Useful when you need individual files with accurate colours.
 - **STL PER PART (ZIP)** — exports each top-level object as a separate STL file in a ZIP archive. Useful when printing multiple parts separately.
-- **STEP (.step)** — exports the full B-rep geometry as a STEP file. STEP preserves exact solid geometry (not just mesh triangles), making it ideal for CNC machining, CAD interchange, or engineering documentation. When shapes have B-rep fillets, BoolForge waits for those fillets to finish computing before exporting, so the STEP file includes all rounded edges.
+- **STEP (.step)** — exports the full B-rep geometry as a STEP file. STEP preserves exact solid geometry (not just mesh triangles), making it ideal for CNC machining, CAD interchange, or engineering documentation. When shapes have B-rep fillets, CanCAD waits for those fillets to finish computing before exporting, so the STEP file includes all rounded edges.
 
 **When to use which:**
 - **3D printing**: STL (binary) for most slicers; 3MF if your slicer supports it (preserves colours and structure).
@@ -173,7 +173,7 @@ Use the **Export** dropdown in the toolbar to save your design. Tick **Selected 
 
 ## Designs Dashboard and Autosave
 
-BoolForge autosaves your current design in the browser (IndexedDB, so designs with large STLs fit). The **Designs** dashboard (accessible from the "My designs" button in the toolbar) shows all your saved designs. Click a design to load it; click the "+" button to start a new one.
+CanCAD autosaves your current design in the browser (IndexedDB, so designs with large STLs fit). The **Designs** dashboard (accessible from the "My designs" button in the toolbar) shows all your saved designs. Click a design to load it; click the "+" button to start a new one.
 
 ## Keyboard Shortcut Reference
 

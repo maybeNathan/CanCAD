@@ -1,4 +1,4 @@
-// BoolForge v2 document model — THE CONTRACT. See ARCHITECTURE.md.
+// CanCAD v2 document model — THE CONTRACT. See ARCHITECTURE.md.
 // Units: mm. Z up. Rotation in degrees (XYZ Euler).
 
 export type Vec3 = [number, number, number]

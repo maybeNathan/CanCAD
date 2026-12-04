@@ -1,4 +1,4 @@
-// BoolForge B-rep spike client — lazily spawns src/brep/worker.ts and exposes
+// CanCAD B-rep spike client — lazily spawns src/brep/worker.ts and exposes
 // promise-based build/edges calls. The worker (and the OpenCascade wasm it
 // loads) is only touched on first use, so the main bundle stays untouched.
 

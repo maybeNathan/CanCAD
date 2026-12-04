@@ -1,4 +1,4 @@
-// BoolForge viewport — center-pivot rotation math (pure, unit-tested).
+// CanCAD viewport — center-pivot rotation math (pure, unit-tested).
 //
 // A node's local origin sits at the center of its bbox footprint at its base
 // (z = 0). Rotating the node about that origin swings the body off the workplane

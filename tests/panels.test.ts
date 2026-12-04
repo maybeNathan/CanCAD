@@ -1,4 +1,4 @@
-// BoolForge — panel pure-logic tests: placement math, param coercion,
+// CanCAD — panel pure-logic tests: placement math, param coercion,
 // autosave storage, and applyDoc history behavior.
 import { describe, it, expect, beforeEach } from 'vitest'
 import { emptyDoc, type Doc, type ShapeNode } from '../src/model/types'

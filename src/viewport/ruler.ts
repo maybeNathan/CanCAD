@@ -1,4 +1,4 @@
-// BoolForge viewport — Ruler tool (Tinkercad's ruler).
+// CanCAD viewport — Ruler tool (Tinkercad's ruler).
 // Active via the toolbar button or the R key (exposed as __bf.setRulerTool).
 // While active, the next click places the ruler ORIGIN on the workplane or on a
 // surface hit. Once placed, if exactly one object is selected we draw dimension

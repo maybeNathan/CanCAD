@@ -1,4 +1,4 @@
-// BoolForge viewport — Tinkercad-style direct-manipulation handles for a
+// CanCAD viewport — Tinkercad-style direct-manipulation handles for a
 // single selected, unlocked ShapeNode:
 //  - 4 bottom-corner squares + 4 bottom edge-midpoint squares (resize W/D,
 //    opposite corner/edge fixed in world space, rotation-correct)

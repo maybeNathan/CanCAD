@@ -1,4 +1,4 @@
-// BoolForge viewport — pure workplane math (node-testable; THREE math only, no rendering).
+// CanCAD viewport — pure workplane math (node-testable; THREE math only, no rendering).
 // A workplane is stored as { origin, normal, xAxis } in the viewport (not the
 // doc). New shapes are placed ON the plane with their local +Z aligned with
 // the plane normal and local +X aligned with the plane's xAxis.

@@ -1,4 +1,4 @@
-// BoolForge viewport — Z-up scene, lights, workplane grid, camera + OrbitControls.
+// CanCAD viewport — Z-up scene, lights, workplane grid, camera + OrbitControls.
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls'
 import type { DocSettings } from '../model/types'

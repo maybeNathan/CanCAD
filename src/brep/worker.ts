@@ -1,4 +1,4 @@
-// BoolForge B-rep spike worker — thin message adapter over core.ts.
+// CanCAD B-rep spike worker — thin message adapter over core.ts.
 // Loads OpenCascade wasm, initializes core, then answers 'build', 'edges',
 // and 'step' requests from the client.
 

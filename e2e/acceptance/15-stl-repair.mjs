@@ -30,7 +30,7 @@ function writeBrokenCubeStl(skipTri) {
 
   const tris = F.filter((_, i) => i !== skipTri)
   const buf = Buffer.alloc(80 + 4 + tris.length * 50)
-  buf.write('BoolForge broken cube (one triangle removed)', 0, 'ascii')
+  buf.write('CanCAD broken cube (one triangle removed)', 0, 'ascii')
   buf.writeUInt32LE(tris.length, 80, true)
   let off = 84
   for (const [a, b, c] of tris) {
@@ -46,7 +46,7 @@ function writeBrokenCubeStl(skipTri) {
     buf.writeUInt16LE(0, off + 48, true)
     off += 50
   }
-  const p = path.join(os.tmpdir(), `boolforge-broken-cube-${process.pid}.stl`)
+  const p = path.join(os.tmpdir(), `cancad-broken-cube-${process.pid}.stl`)
   fs.writeFileSync(p, buf)
   return p
 }

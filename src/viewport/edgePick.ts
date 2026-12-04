@@ -1,4 +1,4 @@
-// BoolForge viewport — edge-pick tool for B-rep fillets.
+// CanCAD viewport — edge-pick tool for B-rep fillets.
 //
 // `startEdgePick(nodeId)` asks the injected BrepApi for the node's pickable
 // edges (local frame, pre-fillet), draws every edge as a line in WORLD space

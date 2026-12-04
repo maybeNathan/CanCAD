@@ -118,7 +118,7 @@ export default async (page) => {
   }
 
   const header = buf.slice(0, 80).toString('utf-8').replace(/\0/g, '')
-  if (!header.startsWith('boolforge') && !header.startsWith('Keychain') && !header.startsWith('bool')) {
+  if (!header.startsWith('cancad') && !header.startsWith('Keychain') && !header.startsWith('bool')) {
     console.warn(`STL header starts with: "${header.slice(0, 20)}"`)
   }
 

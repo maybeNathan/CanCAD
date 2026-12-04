@@ -1,4 +1,4 @@
-// BoolForge app shell — Toolbar / Outliner / Viewport / ShapeLibrary+Inspector.
+// CanCAD app shell — Toolbar / Outliner / Viewport / ShapeLibrary+Inspector.
 import { setShellRunner, createWorkerShellRunner } from '../geometry/shellRouting'
 import React, { useCallback, useEffect, useState } from 'react'
 import { useStore, getState } from '../model/store'

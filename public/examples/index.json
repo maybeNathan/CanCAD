@@ -3,36 +3,36 @@
     "id": "halfPipe",
     "title": "Skate Half Pipe",
     "description": "Solid ramp block with a curved channel, flat decks on both sides and a railing.",
-    "file": "halfPipe.boolforge.json"
+    "file": "halfPipe.cancad.json"
   },
   {
     "id": "keychain",
     "title": "Custom Keychain",
-    "description": "50×20×3 mm box with 3 mm corner radius, \"BOOLFORGE\" text, and a 4 mm key ring hole.",
-    "file": "keychain.boolforge.json"
+    "description": "50×20×3 mm box with 3 mm corner radius, \"CANCAD\" text, and a 4 mm key ring hole.",
+    "file": "keychain.cancad.json"
   },
   {
     "id": "phoneStand",
     "title": "Phone Stand",
     "description": "Base with 70° tilted back support, front lip, and cable slot cutout.",
-    "file": "phoneStand.boolforge.json"
+    "file": "phoneStand.cancad.json"
   },
   {
     "id": "gearPair",
     "title": "Gear Pair",
     "description": "Two spur gears (12 and 24 teeth) with 5 mm bores, placed meshing side by side.",
-    "file": "gearPair.boolforge.json"
+    "file": "gearPair.cancad.json"
   },
   {
     "id": "organizer",
     "title": "Desk Organizer Tray",
     "description": "100×60×30 mm tray with three compartments (2 mm walls and floor).",
-    "file": "organizer.boolforge.json"
+    "file": "organizer.cancad.json"
   },
   {
     "id": "ring",
     "title": "Decorative Ring",
     "description": "Tube ring (outer 22 mm, wall 2 mm, height 6 mm) with a star on top.",
-    "file": "ring.boolforge.json"
+    "file": "ring.cancad.json"
   }
 ]

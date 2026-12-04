@@ -68,8 +68,8 @@ describe('3MF (core spec)', () => {
   })
 
   it('real Bambu Studio file (components in 3D/Objects, DEFLATE) imports if present', async () => {
-    const f = '/home/nathan/Downloads/HDD_Stack_Rack_–_4-Bay_3.5_Drive_Bracket.3mf'
-    if (!fs.existsSync(f)) return
+    const f = process.env.CANCAD_BAMBU_3MF ?? '' // optional local Bambu Studio file
+    if (!f || !fs.existsSync(f)) return
     const b = fs.readFileSync(f)
     const objs = await parse3MF(ab(new Uint8Array(b)))
     expect(objs.length).toBeGreaterThan(0)

@@ -1,4 +1,4 @@
-// BoolForge — flat isometric-ish SVG icons for each ShapeKind.
+// CanCAD — flat isometric-ish SVG icons for each ShapeKind.
 // Each icon is a 56×56 SVG with a simple geometric representation.
 
 import type { ShapeKind } from '../../model/types'

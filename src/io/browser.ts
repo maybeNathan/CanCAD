@@ -1,4 +1,4 @@
-// BoolForge — browser-only IO helpers.
+// CanCAD — browser-only IO helpers.
 // These are not tested in node (they rely on DOM APIs).
 
 /**

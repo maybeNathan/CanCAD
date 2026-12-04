@@ -1,4 +1,4 @@
-// BoolForge v2 geometry kernel — all solid geometry goes through manifold-3d.
+// CanCAD v2 geometry kernel — all solid geometry goes through manifold-3d.
 import Module from 'manifold-3d'
 import * as THREE from 'three'
 import type { Vec3 } from '../model/types'

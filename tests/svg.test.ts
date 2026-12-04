@@ -1,4 +1,4 @@
-// BoolForge — SVG import pure functions.
+// CanCAD — SVG import pure functions.
 import { describe, it, expect } from 'vitest'
 import * as THREE from 'three'
 import { svgShapesToContours } from '../src/io/svg'

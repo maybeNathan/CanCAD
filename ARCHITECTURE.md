@@ -1,4 +1,4 @@
-# BoolForge v2 — Architecture (Tinkercad-replacement target)
+# CanCAD v2 — Architecture (Tinkercad-replacement target)
 
 Goal: a browser CAD app that can fully replace Tinkercad for everyday 3D-print modeling:
 drop shapes on a workplane, size them in mm, mark them Solid or Hole, Group them (CSG),
@@ -55,7 +55,7 @@ src/
     stl.ts          STL binary/ASCII reader & writer
     obj.ts          OBJ reader & writer
     threemf.ts      3MF reader & writer
-    project.ts      BoolForge project (JSON) serialize / parse
+    project.ts      CanCAD project (JSON) serialize / parse
     exportDoc.ts    exportDoc(doc, format) → Blob — STL, OBJ, 3MF, STEP, per-part ZIP
     zip.ts          writeZip() — STORE-only ZIP builder (no deps)
     svg.ts          SVG import: parseSVGToContours → MeshAsset

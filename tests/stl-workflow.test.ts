@@ -1,4 +1,4 @@
-// BoolForge — Task 8 unit tests: parse3MF round-trip, findSideBySidePosition,
+// CanCAD — Task 8 unit tests: parse3MF round-trip, findSideBySidePosition,
 // meshLargestDim, and the exportDoc ids filter.
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 import { initKernel } from '../src/geometry/kernel'

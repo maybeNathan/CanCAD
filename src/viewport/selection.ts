@@ -1,4 +1,4 @@
-// BoolForge viewport — pointer picking, marquee selection and workplane drag.
+// CanCAD viewport — pointer picking, marquee selection and workplane drag.
 import { isCameraDrag } from './scene'
 import * as THREE from 'three'
 import { useStore } from '../model/store'

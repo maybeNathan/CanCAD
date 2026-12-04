@@ -1,4 +1,4 @@
-// BoolForge — colored multi-part 3MF + OBJ/MTL export tests.
+// CanCAD — colored multi-part 3MF + OBJ/MTL export tests.
 import { describe, it, expect, beforeEach } from 'vitest'
 import { emptyDoc, type Doc, type ShapeNode } from '../src/model/types'
 import { initKernel } from '../src/geometry/kernel'

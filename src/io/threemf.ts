@@ -1,4 +1,4 @@
-// BoolForge — minimal 3MF export.
+// CanCAD — minimal 3MF export.
 // A 3MF file is a ZIP archive containing:
 //   [Content_Types].xml
 //   _rels/.rels
@@ -18,7 +18,7 @@ const NS_3MF = 'http://schemas.microsoft.com/3dmanufacturing/core/2015/02'
  * Export a TriMesh as a 3MF ArrayBuffer (a valid ZIP/3MF).
  * Unit is millimeters. One object, one build item.
  */
-export function export3MF(mesh: TriMesh, name = 'boolforge'): Uint8Array {
+export function export3MF(mesh: TriMesh, name = 'cancad'): Uint8Array {
   const xml = build3MFModel(mesh, name)
   const zipEntries = [
     { name: '[Content_Types].xml', data: stringToBytes(CONTENT_TYPES_XML) },
@@ -354,7 +354,7 @@ function parseObjects(xml: string): Map<string, ObjData> {
     triRegex.lastIndex = 0
     while ((v = triRegex.exec(body)) !== null) {
       const ta = parseAttrs(v[1])
-      // spec: v1 v2 v3; older BoolForge builds wrote vertexIds="a b c"
+      // spec: v1 v2 v3; older CanCAD builds wrote vertexIds="a b c"
       const ids = ta.v1 !== undefined ? [ta.v1, ta.v2, ta.v3].map(Number) : (ta.vertexIds ?? '').split(/\s+/).filter(Boolean).map(Number)
       if (ids.length === 3 && ids.every((n) => Number.isInteger(n))) indices.push(ids[0], ids[1], ids[2])
     }

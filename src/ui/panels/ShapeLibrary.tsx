@@ -1,4 +1,4 @@
-// BoolForge — Shape Library panel (right side).
+// CanCAD — Shape Library panel (right side).
 // Grid of shape tiles; click or drag to add shapes.
 import { useState } from 'react'
 import { SHAPE_LIST } from '../../geometry/shapes'
@@ -28,7 +28,7 @@ export default function ShapeLibrary() {
     const dt = e.dataTransfer
     if (dt) {
       dt.effectAllowed = 'copy'
-      dt.setData('application/x-boolforge-shape', kind)
+      dt.setData('application/x-cancad-shape', kind)
     }
   }
 

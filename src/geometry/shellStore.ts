@@ -1,4 +1,4 @@
-// BoolForge — zustand store for async shell (hollow) results computed in the shell worker.
+// CanCAD — zustand store for async shell (hollow) results computed in the shell worker.
 // `version` bumps whenever a shelled mesh resolves (evaluate/sync caches fold it into their hash),
 // `pending` counts in-flight shell jobs (UI shows "Computing shell…"), `errors` holds per-node
 // failure messages for the Inspector.

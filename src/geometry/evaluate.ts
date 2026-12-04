@@ -1,4 +1,4 @@
-// BoolForge v2 evaluation: turn the document into world-space manifolds.
+// CanCAD v2 evaluation: turn the document into world-space manifolds.
 // Groups are union(solid children) - union(hole children). Results are cached
 // per node id + content hash; the cache owns the manifold (delete old on
 // rebuild). Intermediate manifolds created inside evaluate are deleted.

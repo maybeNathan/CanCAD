@@ -1,4 +1,4 @@
-// BoolForge — Inspector panel (right side, below ShapeLibrary).
+// CanCAD — Inspector panel (right side, below ShapeLibrary).
 // Shows properties of the selected node(s).
 import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { useStore } from '../../model/store'

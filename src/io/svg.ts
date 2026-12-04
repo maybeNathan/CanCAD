@@ -1,4 +1,4 @@
-// BoolForge — SVG import: parse SVG paths → 2D contours → extruded mesh asset.
+// CanCAD — SVG import: parse SVG paths → 2D contours → extruded mesh asset.
 //
 // Architecture: the geometry extraction is a pure function
 // `svgShapesToContours` that operates on THREE.Shape objects, making it
@@ -30,7 +30,7 @@ type Polygons = Polygon[]
  * Convert an array of THREE.Shape objects into 2D polygons.
  * Each polygon has an outer ring and optional hole rings.
  * SVG Y points down → flip y (y → −y) so that the result matches
- * BoolForge's Z-up convention.
+ * CanCAD's Z-up convention.
  *
  * Strokes-only paths (no fill) are skipped.
  * Contours with fewer than 3 points are dropped.

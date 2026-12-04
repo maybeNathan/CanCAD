@@ -1,4 +1,4 @@
-// BoolForge B-rep integration tests — real OpenCascade in node.
+// CanCAD B-rep integration tests — real OpenCascade in node.
 // Uses replicad + replicad-opencascadejs + manifold-3d.
 // Total test time should stay < 30 s.
 

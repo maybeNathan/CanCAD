@@ -1,4 +1,4 @@
-# BoolForge Improvement Plan
+# CanCAD Improvement Plan
 
 ## Current baseline
 - Builds and serves at http://100.112.96.29:5173/

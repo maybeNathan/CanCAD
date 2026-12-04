@@ -1,6 +1,6 @@
-// BoolForge viewport — HTML5 drop from the shape library, plus placeNewShape()
+// CanCAD viewport — HTML5 drop from the shape library, plus placeNewShape()
 // for quick-add buttons.
-// The library sets drag data 'application/x-boolforge-shape' = ShapeKind.
+// The library sets drag data 'application/x-cancad-shape' = ShapeKind.
 // On drop we raycast the drop point against existing meshes first, then the
 // workplane (z = 0). If a mesh is hit on its top-ish face the new shape is
 // placed on top (z = hit.z); otherwise its base sits at the workplane hit.
@@ -14,7 +14,7 @@ import { worldBBox } from '../geometry/evaluate'
 import type { ParamValue, ShapeKind, Vec3 } from '../model/types'
 import type { ViewportScene } from './scene'
 
-export const DRAG_MIME = 'application/x-boolforge-shape'
+export const DRAG_MIME = 'application/x-cancad-shape'
 
 // The active workplane controller (set by Viewport via scene.workplaneApi).
 type WorkplaneApi = {

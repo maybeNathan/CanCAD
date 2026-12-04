@@ -1,4 +1,4 @@
-// BoolForge — export a full Doc to various file formats.
+// CanCAD — export a full Doc to various file formats.
 // Uses exportManifold from evaluate.ts to get the combined geometry,
 // then converts to the requested format.
 

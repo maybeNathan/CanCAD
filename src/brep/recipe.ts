@@ -1,4 +1,4 @@
-// BoolForge B-rep recipe builder — converts Doc nodes to B-rep recipes.
+// CanCAD B-rep recipe builder — converts Doc nodes to B-rep recipes.
 // Used by both the worker adapter and node tests.
 
 import type { Doc, DocNode, ShapeNode, GroupNode, Vec3 } from '../model/types'

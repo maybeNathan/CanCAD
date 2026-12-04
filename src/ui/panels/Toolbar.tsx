@@ -1,4 +1,4 @@
-// BoolForge — Toolbar component (top bar). Responsive: groups cluster, text
+// CanCAD — Toolbar component (top bar). Responsive: groups cluster, text
 // labels collapse to icons below 1500 px, and rarely-used actions move into a
 // "More ▾" dropdown below 1350 px so nothing clips down to 1100 px.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -134,7 +134,7 @@ export default function Toolbar() {
   const handleOpenFile = useCallback(async () => {
     setOpenOpen(false)
     try {
-      const file = await pickFile('.json,.boolforge')
+      const file = await pickFile('.json,.cancad,.boolforge')
       if (!file) return
       const text = await file.text()
       const parsed = parseDoc(text)
@@ -159,7 +159,7 @@ export default function Toolbar() {
   const handleSave = useCallback(() => {
     try {
       const data = serializeDoc(doc)
-      downloadBlob(data, `${doc.name || 'design'}.boolforge.json`, 'application/json')
+      downloadBlob(data, `${doc.name || 'design'}.cancad.json`, 'application/json')
     } catch (e) {
       addToast(e instanceof Error ? e.message : 'Failed to save', 'error')
     }
@@ -526,7 +526,7 @@ export default function Toolbar() {
       <div className="bf-toolbar-sep" />
 
       {/* Left: brand + name + file cluster */}
-      <span className="bf-brand">BoolForge</span>
+      <span className="bf-brand">CanCAD</span>
       <input
         className="bf-design-name"
         value={doc.name}

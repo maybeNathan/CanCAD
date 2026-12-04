@@ -1,4 +1,4 @@
-// BoolForge viewport — global keyboard shortcuts.
+// CanCAD viewport — global keyboard shortcuts.
 import * as THREE from 'three'
 import { useStore } from '../model/store'
 import { worldBBox } from '../geometry/evaluate'

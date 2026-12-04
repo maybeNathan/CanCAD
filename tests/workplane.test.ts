@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-// BoolForge — workplane math tests.
+// CanCAD — workplane math tests.
 // eulerForNormal(normal, xAxis) must yield a rotation (Euler XYZ degrees) such
 // that applying it to (0,0,1) gives `normal` and to (1,0,0) gives `xAxis`
 // (when they are orthogonal). We verify by applying the equivalent quaternion

@@ -1,4 +1,4 @@
-// BoolForge — "My designs" dashboard overlay component.
+// CanCAD — "My designs" dashboard overlay component.
 // Standalone: the orchestrator will wire it into the app later.
 
 import { useState, useCallback, useRef, useEffect } from 'react'

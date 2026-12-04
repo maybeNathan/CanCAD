@@ -2,7 +2,7 @@
 
 ## What was built
 
-A lazily-loaded Web Worker (`src/brep/worker.ts`) that runs the replicad B-rep kernel on top of `replicad-opencascadejs` (OpenCascade wasm). It accepts JSON recipes describing BoolForge node subtrees (primitives, transforms, groups with fuse/cut, and edge fillets/chamfers), builds the shape, tessellates it back to a triangle mesh, and returns it to the main thread. The main BoolForge bundle is untouched — everything replicad-related lives in the worker chunk.
+A lazily-loaded Web Worker (`src/brep/worker.ts`) that runs the replicad B-rep kernel on top of `replicad-opencascadejs` (OpenCascade wasm). It accepts JSON recipes describing CanCAD node subtrees (primitives, transforms, groups with fuse/cut, and edge fillets/chamfers), builds the shape, tessellates it back to a triangle mesh, and returns it to the main thread. The main CanCAD bundle is untouched — everything replicad-related lives in the worker chunk.
 
 ### Files
 - `src/brep/protocol.ts` — message protocol (recipes, edge selectors, replies)

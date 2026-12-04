@@ -1,4 +1,4 @@
-// BoolForge — document serialization / deserialization and mesh import.
+// CanCAD — document serialization / deserialization and mesh import.
 // Doc is plain JSON: serialize to string, parse back with validation.
 
 import type {

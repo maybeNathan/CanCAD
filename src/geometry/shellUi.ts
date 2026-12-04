@@ -1,4 +1,4 @@
-// BoolForge — pure helpers shared by the UI: the viewport's computing chip and
+// CanCAD — pure helpers shared by the UI: the viewport's computing chip and
 // the STEP-export shell warning.
 import type { Doc, DocNode } from '../model/types'
 

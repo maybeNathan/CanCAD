@@ -1,4 +1,4 @@
-// BoolForge viewport — React wrapper that mounts scene + sync + selection +
+// CanCAD viewport — React wrapper that mounts scene + sync + selection +
 // gizmo + keyboard + handles + view cube into a div filling its parent.
 import React, { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'

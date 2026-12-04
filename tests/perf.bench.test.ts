@@ -1,4 +1,4 @@
-// BoolForge performance benchmarks — honest timings.
+// CanCAD performance benchmarks — honest timings.
 // manifold-3d evaluates lazily, so every benchmark forces the result by calling
 // .volume() on what evaluateWorld returns, then .delete() it.
 // Prints a table with timings and asserts generous upper bounds.

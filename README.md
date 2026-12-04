@@ -1,4 +1,4 @@
-# BoolForge
+# CanCAD
 
 A browser-based CAD app for everyday 3D-print modeling — a Tinkercad replacement with **real edge fillets** powered by OpenCascade.
 
@@ -10,10 +10,11 @@ A browser-based CAD app for everyday 3D-print modeling — a Tinkercad replaceme
 - **Transform tools** — move, rotate, resize with gizmos or direct numeric input.
 - **Align & mirror** — snap selected objects to min/center/max on any axis; mirror across X, Y, or Z.
 - **Duplicate & repeat** — Tinkercad-style duplicate-and-repeat for even spacing.
-- **Import** — STL (binary/ASCII), OBJ, and SVG (extruded into 3D).
+- **STL first** — drag-and-drop or multi-file import of STL (binary/ASCII), OBJ, 3MF (incl. Bambu/Prusa projects) and SVG (extruded). Broken meshes are repaired automatically (weld seams, patch holes, or rebuild), with a toast saying how.
+- **Shell / hollow** — hollow any part, including imported STLs, with a wall thickness and optional open top or bottom. Runs in a web worker.
 - **Export** — STL, STL ASCII, OBJ, OBJ+MTL ZIP, 3MF, 3MF per-part with colours, STL per-part ZIP, and STEP (exact B-rep geometry).
 - **Undo/redo** — snapshot-based, up to 200 steps.
-- **Autosave** — designs saved to browser local storage.
+- **Autosave** — designs saved to IndexedDB in the browser (large STLs included).
 
 ## Quick Start
 
@@ -60,4 +61,4 @@ Key directories:
 
 ## License
 
-Private — all rights reserved.
+All rights reserved — no open-source license has been chosen yet.

@@ -1,4 +1,4 @@
-// BoolForge v2 distributeNodes — evenly space 3+ nodes by centers or gaps.
+// CanCAD v2 distributeNodes — evenly space 3+ nodes by centers or gaps.
 // Pure-op math is tested with synthetic world bboxes; rotated boxes and groups
 // are tested through worldBBox (manifold kernel) so the op participates via
 // real world-space boxes.

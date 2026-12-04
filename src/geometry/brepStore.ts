@@ -1,4 +1,4 @@
-// BoolForge — tiny zustand store for async B-rep (OpenCascade) fillet results.
+// CanCAD — tiny zustand store for async B-rep (OpenCascade) fillet results.
 // `version` bumps whenever a filleted mesh resolves, so the viewport / evaluate
 // cache can refresh. `pending` counts in-flight worker builds; `errors` holds
 // per-node failure messages for the Inspector.

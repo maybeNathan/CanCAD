@@ -1,4 +1,4 @@
-// BoolForge B-rep core — environment-agnostic logic used by BOTH the worker
+// CanCAD B-rep core — environment-agnostic logic used by BOTH the worker
 // and node tests. Receives the initialized replicad/OpenCascade module and
 // provides build/mesh/edges/STEP export.
 //

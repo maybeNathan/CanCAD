@@ -1,4 +1,4 @@
-// BoolForge viewport — keeps THREE meshes in sync with the zustand store.
+// CanCAD viewport — keeps THREE meshes in sync with the zustand store.
 // One Mesh per visible TOP-LEVEL node (rootOrder, !hidden). Geometry comes from
 // evaluateWorld(doc, id) → toBufferGeometry, cached by a content hash of the
 // node subtree so only changed nodes rebuild.

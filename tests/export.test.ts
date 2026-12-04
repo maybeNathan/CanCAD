@@ -1,4 +1,4 @@
-// BoolForge — exportDoc tests.
+// CanCAD — exportDoc tests.
 import { describe, it, expect, beforeEach } from 'vitest'
 import { emptyDoc, type Doc, type GroupNode, type ShapeNode } from '../src/model/types'
 import { exportPartsZip, collectParts, buildZip, crc32 } from '../src/io/exportDoc'

@@ -697,7 +697,7 @@ function App() {
           overflow: 'hidden',
         }}
       >
-        <h1 style={{ margin: 0, fontSize: '1.1rem', color: THEME.accent }}>BoolForge</h1>
+        <h1 style={{ margin: 0, fontSize: '1.1rem', color: THEME.accent }}>CanCAD</h1>
 
         <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
           {PRIMITIVE_TYPES.map(type => (

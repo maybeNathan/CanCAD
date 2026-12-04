@@ -5,7 +5,7 @@ import type { Doc } from '../model/types'
 export const meta = {
   id: 'keychain',
   title: 'Custom Keychain',
-  description: '50×20×3 mm box with 3 mm corner radius, "BOOLFORGE" text, and a 4 mm key ring hole.',
+  description: '50×20×3 mm box with 3 mm corner radius, "CANCAD" text, and a 4 mm key ring hole.',
 }
 
 export function build(): Doc {
@@ -19,7 +19,7 @@ export function build(): Doc {
 
   // Text on top
   doc = addShape(doc, {
-    kind: 'text', size: [34, 7, 1.5], params: { text: 'BOOLFORGE', font: 'helvetiker_bold' },
+    kind: 'text', size: [34, 7, 1.5], params: { text: 'CANCAD', font: 'helvetiker_bold' },
     transform: { position: [-4, 0, 3] },
   }).doc
 

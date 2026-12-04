@@ -1,4 +1,4 @@
-// BoolForge — autosave hook.
+// CanCAD — autosave hook.
 // On mount: loads last opened design if it exists (IndexedDB, with
 // localStorage migration). Then saves the doc (debounced 800 ms) under the
 // current design id. Also renders a 256×192 viewport thumbnail (throttled to

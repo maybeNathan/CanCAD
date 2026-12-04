@@ -1,4 +1,4 @@
-// BoolForge v2 model ops — pure doc → doc behavior.
+// CanCAD v2 model ops — pure doc → doc behavior.
 import { describe, it, expect } from 'vitest'
 import { emptyDoc, type Doc, type DocNode, type GroupNode, type ShapeNode, type Vec3 } from '../src/model/types'
 import {

@@ -1,4 +1,4 @@
-// BoolForge — async B-rep routing tests (fake BrepApi, no worker).
+// CanCAD — async B-rep routing tests (fake BrepApi, no worker).
 //
 // Covers: cache null→mesh, version bumps, in-flight dedupe, evaluate.ts using
 // the fake mesh for a filleted node (and falling back before resolve), nodes

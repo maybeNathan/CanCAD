@@ -1,4 +1,4 @@
-// BoolForge — keyboard shortcuts + mouse controls help modal.
+// CanCAD — keyboard shortcuts + mouse controls help modal.
 // Opened from the "?" toolbar button (registers __bfToggleHelp on mount) and
 // the "?" key (handled in App).
 import { useEffect, useState } from 'react'

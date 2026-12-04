@@ -1,4 +1,4 @@
-// BoolForge — toast notification component.
+// CanCAD — toast notification component.
 import { useEffect, useState } from 'react'
 import { useToastStore } from './ToastStore'
 import './panels.css'

@@ -1,4 +1,4 @@
-// BoolForge B-rep API — implements the BrepApi contract from api.ts.
+// CanCAD B-rep API — implements the BrepApi contract from api.ts.
 // Provides both browser (worker-based) and node (direct) implementations.
 
 import type { Doc, EdgeRef, MeshAsset, Vec3 } from '../model/types'

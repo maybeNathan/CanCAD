@@ -1,4 +1,4 @@
-// BoolForge v2 zustand store — history, selection, interactions.
+// CanCAD v2 zustand store — history, selection, interactions.
 import { describe, it, expect, beforeEach } from 'vitest'
 import { useStore, getState } from '../src/model/store'
 

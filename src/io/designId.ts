@@ -1,4 +1,4 @@
-// BoolForge — the current design id shared by autosave and the Designs dashboard.
+// CanCAD — the current design id shared by autosave and the Designs dashboard.
 // Tiny zustand store so useAutosave, the Toolbar and Dashboard all agree on
 // which localStorage design is being edited.
 import { create } from 'zustand'

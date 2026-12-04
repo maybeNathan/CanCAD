@@ -1,4 +1,4 @@
-// BoolForge v2 zustand store: doc, selection, clipboard, undo/redo history.
+// CanCAD v2 zustand store: doc, selection, clipboard, undo/redo history.
 import { create } from 'zustand'
 import type { Doc, DocNode, DocSettings, ShellSpec, Vec3 } from './types'
 import { emptyDoc } from './types'

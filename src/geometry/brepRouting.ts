@@ -1,4 +1,4 @@
-// BoolForge — async B-rep routing.
+// CanCAD — async B-rep routing.
 //
 // Nodes with `fillets` are evaluated by the OpenCascade worker (BrepApi,
 // src/brep/api.ts — dependency-injected, not imported here) instead of the

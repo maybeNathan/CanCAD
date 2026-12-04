@@ -1,4 +1,4 @@
-// BoolForge — OBJ import / export.
+// CanCAD — OBJ import / export.
 // OBJ is a simple text format: "v" for vertices, "f" for faces.
 // Supports f a/b/c, f a//c, f a, and polygon fan triangulation.
 
@@ -17,7 +17,7 @@ export interface TriMesh {
   indices: Uint32Array
 }
 
-export function exportOBJ(mesh: TriMesh, name = 'boolforge'): string {
+export function exportOBJ(mesh: TriMesh, name = 'cancad'): string {
   const lines: string[] = [`# ${name}`]
 
   for (let i = 0; i < mesh.positions.length; i += 3) {
@@ -158,7 +158,7 @@ export function exportOBJWithMTL(doc: Doc, ids?: string[]): { obj: string; mtl: 
   }
 
   // Build OBJ file.
-  const objLines: string[] = [`# ${doc.name || 'boolforge'}`]
+  const objLines: string[] = [`# ${doc.name || 'cancad'}`]
   let vertexOffset = 0
 
   for (const part of parts) {

@@ -1,4 +1,4 @@
-// BoolForge — pure message builders for import/export toasts (unit-tested in
+// CanCAD — pure message builders for import/export toasts (unit-tested in
 // tests/shell-ui.test.ts; kept out of the component files so they stay testable
 // without a DOM).
 

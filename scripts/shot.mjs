@@ -1,9 +1,9 @@
-// Headless screenshot + console capture for BoolForge.
+// Headless screenshot + console capture for CanCAD.
 // Usage: node scripts/shot.mjs [out.png] [url]   (optional: STEPS env = path to a .mjs exporting async (page)=>{})
 import { chromium } from 'playwright';
 const out = process.argv[2] || 'shots/latest.png';
 const url = process.argv[3] || 'http://127.0.0.1:5173/';
-const browser = await chromium.launch({ executablePath: process.env.CHROME || '/home/nathan/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const logs = [];
 page.on('console', m => logs.push(`[${m.type()}] ${m.text()}`));

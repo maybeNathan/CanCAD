@@ -1,6 +1,6 @@
-// BoolForge B-rep spike — message protocol between the main thread and
+// CanCAD B-rep spike — message protocol between the main thread and
 // src/brep/worker.ts (replicad/OpenCascade). Units are mm, Z is up, and all
-// primitives share the BoolForge convention: base at z=0, centered in X/Y.
+// primitives share the CanCAD convention: base at z=0, centered in X/Y.
 
 import type { EdgeRef } from '../model/types'
 
@@ -35,7 +35,7 @@ export interface RecipeNode {
   // [w(X), d(Y), h(Z)] in mm; for circle-based primitives [diameter, diameter, height].
   size: Vec3
   transform?: NodeTransform
-  // group only: children to fuse (solids) and cut (holes), in BoolForge group order.
+  // group only: children to fuse (solids) and cut (holes), in CanCAD group order.
   children?: RecipeNode[]
   holes?: RecipeNode[]
   // cylinder/cone: polygon sides (0 = true circle; >0 = polygon prism via extrude).

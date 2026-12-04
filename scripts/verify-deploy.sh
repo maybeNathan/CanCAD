@@ -3,7 +3,7 @@
 # Runs tsc, builds dist, restarts the :5173 serve, and confirms HTTP 200.
 set -euo pipefail
 
-APP_DIR="${1:-/home/nathan/boolforge}"
+APP_DIR="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 PORT="${2:-5173}"
 LOG="$APP_DIR/.verify-deploy-serve.log"
 

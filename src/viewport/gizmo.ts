@@ -1,4 +1,4 @@
-// BoolForge viewport — TransformControls gizmo on a proxy object.
+// CanCAD viewport — TransformControls gizmo on a proxy object.
 // Kept for API compatibility (setMode / dispose); the viewport now uses one
 // consistent handle UI everywhere (see handles.ts): single shapes get
 // resize/rotate/lift handles, groups and multi-selections get corner +

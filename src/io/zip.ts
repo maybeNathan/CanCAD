@@ -1,4 +1,4 @@
-// BoolForge — minimal STORE-only ZIP writer (no compression, no deps).
+// CanCAD — minimal STORE-only ZIP writer (no compression, no deps).
 // Produces a valid .zip / .3mf by concatenating local-file headers, file
 // data, a central-directory record for each file, an end-central-directory
 // record, and (optionally) a ZIP64 end locator.

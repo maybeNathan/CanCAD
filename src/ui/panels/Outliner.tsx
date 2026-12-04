@@ -1,4 +1,4 @@
-// BoolForge — Outliner panel (left side).
+// CanCAD — Outliner panel (left side).
 // Lists the document tree: rootOrder with expandable groups.
 import { useState, useCallback, useRef } from 'react'
 import { useStore } from '../../model/store'

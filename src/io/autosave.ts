@@ -1,4 +1,4 @@
-// BoolForge — IndexedDB-based autosave for designs.
+// CanCAD — IndexedDB-based autosave for designs.
 // Large designs (multi-MB meshes) exceed localStorage's ~5 MB quota, so the
 // serialized doc lives in an IndexedDB object store (no hard quota issues).
 // On first load, existing localStorage designs are migrated into IndexedDB.

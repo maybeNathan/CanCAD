@@ -1,4 +1,4 @@
-// BoolForge viewport — Workplane tool (Tinkercad's "W" tool).
+// CanCAD viewport — Workplane tool (Tinkercad's "W" tool).
 // Active via toolbar button or the W key (exposed as __bf.setWorkplaneTool).
 // While active:
 //  - hovering a face shows a translucent blue preview grid aligned with that face

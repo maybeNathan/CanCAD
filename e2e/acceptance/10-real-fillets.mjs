@@ -17,7 +17,8 @@ export default async (page) => {
   const settle = async (label) => {
     // wait for the B-rep worker (first call boots OpenCascade, ~0.5–2 s)
     const t0 = Date.now()
-    await page.waitForFunction(() => !document.body.innerText.includes('computing fillets'), null, { timeout: 60000 })
+    await wait(300) // let the job register before checking
+    await page.waitForFunction(() => !/computing (shell \+ )?fillets/i.test(document.body.innerText), null, { timeout: 60000 })
     await wait(400)
     const err = await page.evaluate(() => document.body.innerText.match(/(Fillet|Chamfer)[^\n]*failed[^\n]*/)?.[0] || '')
     if (err) throw new Error(`${label}: ${err}`)

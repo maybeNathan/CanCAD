@@ -7,20 +7,29 @@
 //     of the unshelled base as a placeholder. When the job lands, `version` bumps and evaluate/sync
 //     (which fold the version into their cache hash for shelled subtrees) rebuild with the result.
 // `key` must identify the base geometry + spec (evaluate passes the node's local content hash).
-import type { ShellSpec } from '../model/types'
+// The same worker + cache also runs organic joins (blend.ts): `blendLocal` returns the fillet to
+// union onto a group's plain union (placeholder: no fillet, i.e. the hard seam).
+import type { ShellSpec, BlendSpec } from '../model/types'
 import { shellManifold } from './shell'
+import { blendFillet, toPartMesh, type PartMesh } from './blend'
 import { useShellStore } from './shellStore'
 
 export interface ShellJob {
+  op?: 'shell'
   positions: Float32Array
   tris: Uint32Array
   spec: ShellSpec
+}
+export interface BlendJob {
+  op: 'blend'
+  parts: PartMesh[]
+  radius: number
 }
 export interface ShellResult {
   positions: Float32Array
   indices: Uint32Array
 }
-export type ShellRunner = (job: ShellJob) => Promise<ShellResult>
+export type ShellRunner = (job: ShellJob | BlendJob) => Promise<ShellResult>
 
 let runner: ShellRunner | null = null
 /** Install the worker runner (App.tsx); null = synchronous (tests / node). */
@@ -54,16 +63,45 @@ export function shellLocal(wasm: any, key: string, nodeId: string, base: any, sp
   return base.translate([0, 0, 0]) // placeholder: the solid part until the shell lands
 }
 
+/** Organic join fillet for a group's solid children (already in the group's frame), or null.
+ *  Async like shellLocal: until the worker answers, returns null (= plain union, hard seam). */
+export function blendLocal(wasm: any, key: string, nodeId: string, parts: any[], spec: BlendSpec): any | null {
+  if (parts.length < 2 || !(spec.radius > 0)) return null
+  if (!runner) return blendFillet(wasm, parts.map(toPartMesh), spec.radius)
+  const hit = results.get(key)
+  if (hit) {
+    results.delete(key)
+    results.set(key, hit)
+    if (hit.indices.length === 0) return null
+    try {
+      const mesh = new wasm.Mesh({ numProp: 3, vertProperties: hit.positions, triVerts: hit.indices })
+      mesh.merge()
+      return new wasm.Manifold(mesh)
+    } catch {
+      return null
+    }
+  }
+  if (!inFlight.has(key) && !failed.has(key)) {
+    const job: BlendJob = { op: 'blend', parts: parts.map(toPartMesh), radius: spec.radius }
+    run(key, nodeId, job, 'Organic join')
+  }
+  return null
+}
+
 function start(key: string, nodeId: string, base: any, spec: ShellSpec) {
-  const r = runner!
   const mesh = base.getMesh()
   const n = mesh.numProp
   const positions = new Float32Array((mesh.vertProperties.length / n) * 3)
   for (let v = 0; v < positions.length / 3; v++) for (let a = 0; a < 3; a++) positions[3 * v + a] = mesh.vertProperties[n * v + a]
   const tris = Uint32Array.from(mesh.triVerts)
+  run(key, nodeId, { positions, tris, spec }, 'Shell')
+}
+
+function run(key: string, nodeId: string, job: ShellJob | BlendJob, what: string) {
+  const r = runner!
   const st = useShellStore.getState()
   st.setPending(st.pending + 1)
-  const p = r({ positions, tris, spec })
+  const p = r(job)
     .then((res) => {
       results.set(key, res)
       while (results.size > MAX_CACHE) results.delete(results.keys().next().value as string)
@@ -71,7 +109,7 @@ function start(key: string, nodeId: string, base: any, spec: ShellSpec) {
     })
     .catch((err) => {
       failed.add(key)
-      useShellStore.getState().setError(nodeId, `Shell failed: ${err instanceof Error ? err.message : String(err)}`)
+      useShellStore.getState().setError(nodeId, `${what} failed: ${err instanceof Error ? err.message : String(err)}`)
     })
     .finally(() => {
       inFlight.delete(key)
@@ -130,6 +168,7 @@ export function createWorkerShellRunner(): ShellRunner {
     new Promise<ShellResult>((resolve, reject) => {
       const id = ++seq
       waiting.set(id, { resolve, reject })
-      ensure().postMessage({ id, ...job }, [job.positions.buffer, job.tris.buffer])
+      const transfer = job.op === 'blend' ? job.parts.flatMap((q) => [q.positions.buffer, q.tris.buffer]) : [job.positions.buffer, job.tris.buffer]
+      ensure().postMessage({ id, ...job }, transfer)
     })
 }

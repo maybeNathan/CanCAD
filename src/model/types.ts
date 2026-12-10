@@ -91,6 +91,13 @@ export interface ShapeNode extends NodeBase {
 export interface GroupNode extends NodeBase {
   type: 'group'
   children: string[]
+  /** Organic join: fuse the solid children with a rounded fillet of ~radius mm where they meet
+   *  (smooth union, geometry/blend.ts) instead of a hard seam. */
+  blend?: BlendSpec
+}
+
+export interface BlendSpec {
+  radius: number // mm
 }
 
 export type DocNode = ShapeNode | GroupNode

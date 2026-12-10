@@ -30,6 +30,7 @@ function nodeHash(node: DocNode, doc: Doc): string {
     hidden: node.hidden,
     fillets: node.fillets,
     shell: node.shell,
+    blend: node.blend,
     children: childHashes,
   })
 }

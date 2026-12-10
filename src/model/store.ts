@@ -1,6 +1,6 @@
 // CanCAD v2 zustand store: doc, selection, clipboard, undo/redo history.
 import { create } from 'zustand'
-import type { Doc, DocNode, DocSettings, ShellSpec, Vec3 } from './types'
+import type { Doc, DocNode, DocSettings, ShellSpec, BlendSpec, Vec3 } from './types'
 import { emptyDoc } from './types'
 import {
   alignNodes,
@@ -17,6 +17,7 @@ import {
   scaleNodes,
   setHole,
   setShell as opSetShell,
+  setBlend as opSetBlend,
   ungroupNode,
   updateNode as opUpdateNode,
   type AddShapeInit,
@@ -85,6 +86,7 @@ export interface StoreState {
   ungroup: () => void
   setHole: (hole: boolean) => void
   setShell: (ids: string[], spec: ShellSpec | undefined) => void
+  setBlend: (ids: string[], spec: BlendSpec | undefined) => void
   mirror: (axis: 0 | 1 | 2) => void
   align: (axis: 0 | 1 | 2, mode: 'min' | 'center' | 'max', bboxes: Record<string, BBox>) => void
   distribute: (axis: 0 | 1 | 2, mode: 'centers' | 'gaps', bboxes: Record<string, BBox>) => void
@@ -253,6 +255,13 @@ export const useStore = create<StoreState>((set, get) => {
       const list = ids.length > 0 ? [...ids] : [...get().selection]
       if (list.length === 0) return
       mutate((doc) => opSetShell(doc, list, spec))
+      set({ lastDuplicate: null })
+    },
+
+    setBlend: (ids, spec) => {
+      const list = ids.length > 0 ? [...ids] : [...get().selection]
+      if (list.length === 0) return
+      mutate((doc) => opSetBlend(doc, list, spec))
       set({ lastDuplicate: null })
     },
 

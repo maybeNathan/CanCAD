@@ -10,7 +10,7 @@ import { getBrepApi, retryBrepMesh } from '../../geometry/brepRouting'
 import { useBrepStore } from '../../geometry/brepStore'
 import { useShellStore } from '../../geometry/shellStore'
 import { newId } from '../../model/ids'
-import type { EdgeRef, ShapeNode, GroupNode, Doc, ParamValue, FilletFeature, FilletEdges, ShellSpec } from '../../model/types'
+import type { EdgeRef, ShapeNode, GroupNode, Doc, ParamValue, FilletFeature, FilletEdges, ShellSpec, BlendSpec } from '../../model/types'
 import './panels.css'
 
 // Collect all descendant shape ids from a group (recursive).
@@ -701,6 +701,96 @@ function ShellSection({ node, ids }: { node: { id: string; hole?: boolean }; ids
   )
 }
 
+// ── Organic join (groups) ──────────────────────────────────────────
+// Toggles node.blend via the store's setBlend (one undo step). The fillet is computed in the shell
+// worker (geometry/blend.ts); until it lands the group shows its hard seam.
+
+const BLEND_DEFAULT = 3
+const BLEND_MIN = 0.5
+const BLEND_MAX = 20
+
+function OrganicJoinSection({ node }: { node: GroupNode }) {
+  const setBlend = useStore((s) => s.setBlend)
+  const doc = useStore((s) => s.doc)
+  const pending = useShellStore((s) => s.pending)
+  const error = useShellStore((s) => s.errors[node.id])
+  const blend: BlendSpec | undefined = node.blend
+  const on = !!blend
+  const radius = blend?.radius ?? BLEND_DEFAULT
+  const solids = node.children.filter((c) => doc.nodes[c] && !doc.nodes[c].hole && !doc.nodes[c].hidden).length
+  const hasFillets = !!node.fillets?.length
+  const apply = (r: number | null) => setBlend([node.id], r === null ? undefined : { radius: Math.min(BLEND_MAX, Math.max(BLEND_MIN, r)) })
+  // The slider shows a draft while dragging and commits on release: one worker job + one undo step.
+  const [draft, setDraft] = useState<number | null>(null)
+  const commitDraft = () => {
+    if (draft !== null && draft !== radius) apply(draft)
+    setDraft(null)
+  }
+
+  return (
+    <div className="bf-section" data-bf="organic-join">
+      <div className="bf-section-header">ORGANIC JOIN</div>
+      <div className="bf-field" title="Fuse the parts with a smooth, rounded joint instead of a sharp seam">
+        <span className="bf-field-label">Smooth</span>
+        <input
+          type="checkbox"
+          data-bf="organic-join-toggle"
+          checked={on}
+          disabled={hasFillets && !on}
+          onChange={(e) => apply(e.target.checked ? radius : null)}
+        />
+        {on && pending > 0 && (
+          <span className="bf-fillet-progress" data-bf="organic-join-computing" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, marginLeft: 'auto', fontSize: 11, color: '#4a5568' }}>
+            <span className="bf-spinner" style={{ width: 10, height: 10 }} aria-hidden="true" />
+            Computing…
+          </span>
+        )}
+      </div>
+      {on && (
+        <div className="bf-field">
+          <span className="bf-field-label">Radius</span>
+          <input
+            type="range"
+            data-bf="organic-join-slider"
+            min={BLEND_MIN}
+            max={BLEND_MAX}
+            step={0.5}
+            value={draft ?? radius}
+            style={{ flex: 1, minWidth: 60 }}
+            onChange={(e) => setDraft(parseFloat(e.target.value))}
+            onPointerUp={commitDraft}
+            onKeyUp={commitDraft}
+            onBlur={commitDraft}
+          />
+          <input
+            className="bf-input bf-input-sm"
+            type="number"
+            data-bf="organic-join-radius"
+            min={BLEND_MIN}
+            max={BLEND_MAX}
+            step={0.5}
+            value={draft ?? radius}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value)
+              if (isFinite(v) && v >= BLEND_MIN) apply(v)
+            }}
+          />
+          <span className="bf-input-unit">mm</span>
+        </div>
+      )}
+      {hasFillets && !on && (
+        <div style={{ fontSize: 11, color: '#a0aec0', padding: '2px 0' }}>Remove the edge fillets to use an organic join</div>
+      )}
+      {on && solids < 2 && (
+        <div style={{ fontSize: 11, color: '#a0aec0', padding: '2px 0' }}>Needs at least two solid parts in the group</div>
+      )}
+      {on && error && (
+        <div data-bf="organic-join-error" style={{ fontSize: 11, color: '#e5484d', padding: '2px 0 4px' }}>{error}</div>
+      )}
+    </div>
+  )
+}
+
 // ── Group Inspector ────────────────────────────────────────────────
 
 function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number }) {
@@ -837,6 +927,9 @@ function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number 
         <NumberField label="Y" value={node.transform.rotation[1]} step={gridStep} unit="°" onChange={(v) => handleRotChange(1, v)} />
         <NumberField label="Z" value={node.transform.rotation[2]} step={gridStep} unit="°" onChange={(v) => handleRotChange(2, v)} />
       </div>
+
+      {/* Organic join: smooth, rounded fusion where the group's solid parts meet */}
+      <OrganicJoinSection node={node} />
 
       {/* B-rep edge fillets (work on the group's combined boolean geometry) */}
       <FilletsSection node={node} />

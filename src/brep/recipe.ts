@@ -34,6 +34,9 @@ function _checkSupport(doc: Doc, node: DocNode, isRoot = false): { ok: true } | 
   if (!isRoot && node.shell && node.shell.thickness > 0) {
     return { ok: false, reason: `"${node.name}" is shelled — shelled parts inside a group can't be filleted yet` }
   }
+  if (node.type === 'group' && node.blend && node.blend.radius > 0) {
+    return { ok: false, reason: `"${node.name}" uses an organic join — it can't be combined with fillets yet` }
+  }
   if (node.type === 'shape') {
     const reason = _shapeSupport(node)
     if (reason) return { ok: false, reason }

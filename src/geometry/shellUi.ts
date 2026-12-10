@@ -23,6 +23,7 @@ export function docHasShell(doc: Doc, ids: string[]): boolean {
     const n: DocNode | undefined = doc.nodes[id]
     if (!n) return false
     if (n.shell && n.shell.thickness > 0) return true
+    if (n.type === 'group' && n.blend && n.blend.radius > 0) return true // organic join is mesh-only too
     if (n.type === 'group') {
       for (const cid of n.children) if (walk(cid)) return true
     }

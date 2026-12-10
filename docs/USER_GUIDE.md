@@ -120,6 +120,15 @@ box, cylinder, sphere, cone, torus, halfSphere, n-sided prism, star, heart, arro
 
 The **Workplane tool** lets you snap objects to the workplane (z = 0). Activate it by pressing **W** or clicking the Workplane button in the toolbar. When active, selected objects drop so their bottom sits flush on the workplane grid. Press **W** again or click the button to deactivate.
 
+## Organic join
+
+Group parts (**Ctrl+G**), then turn on **Organic join → Smooth** in the Inspector. Instead of a sharp seam, the parts fuse with a smooth, rounded fillet wherever they touch, and small gaps narrower than the radius get bridged. **Radius** (0.5–20 mm, default 3) sets how wide the blend is. Drag the slider and let go, or type a value.
+
+- Only where parts meet changes; every other surface stays exactly as you modelled it.
+- It works with imported STLs too. Holes in the group are cut after the join.
+- The fillet is computed in the background (about 1 s). Until it's ready you see the sharp seam and a "Computing…" note.
+- It can't be combined with edge fillets on the same group, and STEP export writes the group without the join (you get a warning). Use STL or 3MF to keep it.
+
 ## Rulers
 
 Rulers sit along the edges of the canvas (workplane) at all times, Tinkercad-style: one along the **front edge** (measuring X) and one along the **left edge** (measuring Y). The origin is the **front-left corner** of the canvas (0, 0). Tick marks every 10 mm and labels every 50 mm (every 20 mm on small canvases) stay muted so they never shout.

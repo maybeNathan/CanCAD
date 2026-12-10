@@ -1,21 +1,35 @@
 // Shell worker: runs shellManifold (voxel SDF hollow, 0.2–2 s on big STLs) off the main thread.
 // Protocol: { id, positions: Float32Array, tris: Uint32Array, spec } → { id, positions, indices } | { id, error }
 import { initKernel } from './kernel'
+// Also runs organic joins: { id, op: 'blend', parts: [{positions, tris}], radius } → fillet mesh (may be empty).
 import { shellManifold } from './shell'
+import { blendFillet, type PartMesh } from './blend'
 import type { ShellSpec } from '../model/types'
 
-interface Req { id: number; positions: Float32Array; tris: Uint32Array; spec: ShellSpec }
+type Req =
+  | { id: number; op?: 'shell'; positions: Float32Array; tris: Uint32Array; spec: ShellSpec }
+  | { id: number; op: 'blend'; parts: PartMesh[]; radius: number }
 
 self.onmessage = async (ev: MessageEvent<Req>) => {
-  const { id, positions, tris, spec } = ev.data
+  const req = ev.data
+  const id = req.id
   try {
     const wasm = await initKernel()
-    const mesh = new wasm.Mesh({ numProp: 3, vertProperties: positions, triVerts: tris })
-    const base = new wasm.Manifold(mesh)
-    const shelled = shellManifold(wasm, base, spec)
-    base.delete()
-    const out = shelled.getMesh()
-    shelled.delete()
+    let result: any
+    if (req.op === 'blend') {
+      result = blendFillet(wasm, req.parts, req.radius)
+      if (!result) {
+        ;(self as any).postMessage({ id, positions: new Float32Array(0), indices: new Uint32Array(0) })
+        return
+      }
+    } else {
+      const mesh = new wasm.Mesh({ numProp: 3, vertProperties: req.positions, triVerts: req.tris })
+      const base = new wasm.Manifold(mesh)
+      result = shellManifold(wasm, base, req.spec)
+      base.delete()
+    }
+    const out = result.getMesh()
+    result.delete()
     const n = out.numProp
     let pos: Float32Array = out.vertProperties
     if (n !== 3) {

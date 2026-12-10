@@ -13,6 +13,7 @@ import type {
   ShapeNode,
   ShellSpec,
   Vec3,
+  BlendSpec,
 } from './types'
 import { newId } from './ids'
 import { nodeWorldMatrix } from '../geometry/evaluate'
@@ -505,6 +506,19 @@ export function setShell(doc: Doc, ids: string[], spec: ShellSpec | undefined): 
     } else {
       n.shell = { thickness: spec.thickness, open: spec.open }
     }
+  }
+  return d
+}
+
+// Organic join on groups (one undo step via the store). Non-groups are ignored.
+export function setBlend(doc: Doc, ids: string[], spec: BlendSpec | undefined): Doc {
+  const groups = ids.filter((id) => doc.nodes[id]?.type === 'group')
+  if (groups.length === 0) return doc
+  const d = shallowCopy(doc, new Set(groups))
+  for (const id of groups) {
+    const g = d.nodes[id] as GroupNode
+    if (spec === undefined) delete g.blend
+    else g.blend = { radius: spec.radius }
   }
   return d
 }

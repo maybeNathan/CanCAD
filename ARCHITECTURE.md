@@ -184,3 +184,7 @@ Import: drag-drop or picker, multiple files, STL/OBJ/3MF/SVG, placed side by sid
 Writer follows the 3MF core spec (`<vertices>`/`<triangles v1 v2 v3>`, object ids ≥ 1, basematerials id 1,
 3dmodel relationship type). Reader handles DEFLATE, `<components>` across model parts (PrusaSlicer /
 Bambu `3D/Objects/*.model`) and row-vector build transforms (translation = last three numbers).
+
+## Organic join (smooth union)
+
+`GroupNode.blend = { radius }` (`src/geometry/blend.ts`). Per solid child: Z-parity voxelization plus two exact EDTs give a signed distance field on a shared grid (h ≈ k/14, ≤ 3 M voxels). The fields are combined with a polynomial smooth max of width k = 1.7 × radius, calibrated so the fillet volume ≈ a true round. The fillet is the level set of (smooth − 0.07k bias), kept only where smooth − plain > eps. The bias tucks the fillet's tangent edges under the exact faces, so seams stay crisp. evaluate.ts unions it onto the plain union of the children, before holes, so non-joint surfaces stay exact. It runs in the shell worker (`blendLocal` in shellRouting.ts, job `op: 'blend'`): placeholder = the hard seam; the result is cached by the group's content hash. `subtreeHasShell` covers blends too, so evaluate/sync re-run on the shell version bump. B-rep fillets refuse blended groups, and STEP export warns.

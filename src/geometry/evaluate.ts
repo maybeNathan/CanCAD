@@ -7,7 +7,7 @@ import { getWasm } from './kernel'
 export { getWasm }
 import { SHAPES } from './shapes'
 import { getBrepApi, requestBrepMesh } from './brepRouting'
-import { shellLocal } from './shellRouting'
+import { shellLocal, blendLocal } from './shellRouting'
 import { useShellStore } from './shellStore'
 import { useBrepStore } from './brepStore'
 import type { Doc, DocNode, GroupNode, MeshAsset, ShapeNode, Vec3 } from '../model/types'
@@ -81,7 +81,7 @@ function nodeHash(node: DocNode, doc: Doc): string {
     .map((cid) => doc.nodes[cid])
     .filter((c): c is DocNode => !!c)
     .map((c) => ({ t: c.transform, hole: c.hole, hidden: c.hidden, g: nodeHash(c, doc) }))
-  return JSON.stringify({ type: 'group', fillets: node.fillets, shell: node.shell, children })
+  return JSON.stringify({ type: 'group', fillets: node.fillets, shell: node.shell, blend: group.blend, children })
 }
 
 // ---------- Evaluate ----------
@@ -124,8 +124,11 @@ function subtreeHasFillets(node: DocNode, doc: Doc): boolean {
   return node.type === 'group' && node.children.some((c) => !!doc.nodes[c] && subtreeHasFillets(doc.nodes[c], doc))
 }
 
+/** Does this subtree depend on the shell worker (a shell, or an organic join — same worker,
+ *  same useShellStore version)? */
 export function subtreeHasShell(node: DocNode, doc: Doc): boolean {
   if (node.shell && node.shell.thickness > 0) return true
+  if (node.type === 'group' && node.blend && node.blend.radius > 0) return true
   return node.type === 'group' && node.children.some((c) => !!doc.nodes[c] && subtreeHasShell(doc.nodes[c], doc))
 }
 
@@ -178,6 +181,18 @@ function buildLocalSolid(node: DocNode, doc: Doc, wasm: any): any {
 
   let result = emptyManifold(wasm)
   if (solids.length > 0) result = ManifoldUnion(wasm, solids)
+  // Organic join: add the smooth-union fillet where solid children meet (before holes are cut).
+  const blend = (node as GroupNode).blend
+  if (blend && blend.radius > 0 && solids.length >= 2) {
+    let key = `blend|${nodeHash(node, doc)}`
+    if (subtreeHasFillets(node, doc)) key += `|brep:${useBrepStore.getState().version}` // children's fillet meshes
+    const fillet = blendLocal(wasm, key, node.id, solids, blend)
+    if (fillet) {
+      const joined = result.add(fillet)
+      fillet.delete()
+      result = joined
+    }
+  }
   if (holes.length > 0) {
     const holeUnion = ManifoldUnion(wasm, holes)
     result = result.subtract(holeUnion)

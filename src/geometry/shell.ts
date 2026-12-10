@@ -225,7 +225,7 @@ function edt1d(f: Float64Array, n: number, out: Float64Array, v: Int32Array, z: 
   }
 }
 
-function sampleTrilinear(d: Float32Array, grid: ShellGrid, x: number, y: number, z: number): number {
+export function sampleTrilinear(d: Float32Array, grid: ShellGrid, x: number, y: number, z: number): number {
   const { nx, ny, nz, h, origin } = grid
   const gx = (x - origin[0]) / h - 0.5
   const gy = (y - origin[1]) / h - 0.5
@@ -245,7 +245,7 @@ function sampleTrilinear(d: Float32Array, grid: ShellGrid, x: number, y: number,
 
 /** In-place separable binomial smoothing ([1 2 1]/4 per axis, `passes` times). Values are clamped
  *  to 1e6 first so far-away INF regions don't poison neighbours. */
-function smoothField(d: Float32Array, grid: ShellGrid, passes: number) {
+export function smoothField(d: Float32Array, grid: ShellGrid, passes: number) {
   const { nx, ny, nz } = grid
   const sxy = nx * ny
   for (let i = 0; i < d.length; i++) if (d[i] > 1e6) d[i] = 1e6

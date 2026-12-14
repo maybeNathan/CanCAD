@@ -168,6 +168,15 @@ export function createKeyboard(scene: ViewportScene): ViewportKeyboard {
         // Workplane tool toggle (W was the gizmo-move key; gizmo is unused now).
         ;(window as any).__bf.setWorkplaneTool?.(!((window as any).__bf.debugWorkplane?.()?.active ?? false))
         break
+      case 's':
+      case 'S':
+        // Sketch tool toggle. While it is active the tool captures its own
+        // keys (L/R/C sub-tools, Enter finish, Esc cancel) in a capture-phase
+        // listener, so only the toggle lives here.
+        if (!ctrl) {
+          ;(window as any).__bf.setSketchTool?.(!((window as any).__bf.debugSketch?.()?.active ?? false))
+        }
+        break
       case 'g':
       case 'G':
         ;(window as any).__bfSetGizmoMode?.('translate')

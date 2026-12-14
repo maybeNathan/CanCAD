@@ -1005,6 +1005,8 @@ export function createHandles(scene: ViewportScene): ViewportHandles {
     // Yield to the Workplane tool (W): while it is active, face clicks set a
     // custom workplane instead of dragging handles.
     if ((window as any).__bf?.debugWorkplane?.()?.active) return
+    // Yield to the Sketch tool (S): clicks draw profiles, not handle drags.
+    if ((window as any).__bf?.debugSketch?.()?.active) return
     // Yield to the edge-pick tool: while picking fillet edges, pointer events
     // belong to the edge lines, not the resize/rotate handles.
     if ((window as any).__bf?.debugEdgePick?.()?.active) return

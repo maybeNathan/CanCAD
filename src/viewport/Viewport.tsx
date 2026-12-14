@@ -15,6 +15,7 @@ import { createHandles, groupWorldBBox } from './handles'
 import { createDropHandlers } from './drop'
 import { createViewCube, type ViewCubeHandle } from './ViewCube'
 import { createWorkplane } from './workplane'
+import { createSketchTool } from './sketchTool'
 import { createRuler } from './ruler'
 import { createEdgePick, type EdgePick } from './edgePick'
 import { THEME } from './scene'
@@ -56,6 +57,9 @@ export default function Viewport() {
     // priority over handles and selection while active.
     const workplane = createWorkplane(scene)
     ;(scene as any).workplaneApi = workplane
+    // Sketch tool (S): draws 2D profiles on the active workplane; created
+    // after workplane so it can read the active plane (and yield to nothing).
+    const sketch = createSketchTool(scene, workplane)
     // Rulers (R): drawn along the canvas edges, never capture pointer events.
     const ruler = createRuler(scene)
     // Edge-pick tool (B-rep fillets): registered after ruler with capture=true
@@ -70,6 +74,8 @@ export default function Viewport() {
     ;(window as any).__bfSetGizmoMode = (mode: 'translate' | 'rotate') => gizmo.setMode(mode)
     // Workplane tool toggle (toolbar button / W key / e2e).
     ;(window as any).__bf.setWorkplaneTool = (v: boolean) => workplane.setActive(v)
+    // Sketch tool toggle (toolbar button / S key / e2e).
+    ;(window as any).__bf.setSketchTool = (v: boolean) => sketch.setActive(v)
     // Edge-pick control (Inspector "+ Fillet edges" / e2e).
     ;(window as any).__bf.startEdgePick = (id: string): Promise<boolean> => edgePick.start(id)
     ;(window as any).__bf.stopEdgePick = (): void => edgePick.stop()
@@ -192,6 +198,7 @@ export default function Viewport() {
       keyboard.dispose()
       handles.dispose()
       workplane.dispose()
+      sketch.dispose()
       ruler.dispose()
       edgePick.dispose()
       viewCube.dispose()
@@ -199,6 +206,7 @@ export default function Viewport() {
       containerEl.removeEventListener('drop', dropHandlers.onDrop)
       delete (window as any).__bfSetGizmoMode
       delete (window as any).__bf.setWorkplaneTool
+      delete (window as any).__bf.setSketchTool
       delete (window as any).__bf.startEdgePick
       delete (window as any).__bf.stopEdgePick
       delete (window as any).__bf.applyEdgePick

@@ -27,6 +27,8 @@ export type SketchSubTool = 'polyline' | 'rect' | 'circle'
 
 export interface ViewportSketch {
   setActive(active: boolean): void
+  /** Re-entry: load an existing sketch node's profiles into the overlay and edit. */
+  edit(id: string, profiles: SketchPrim[], height: number): void
   isActive(): boolean
   dispose(): void
 }
@@ -49,6 +51,8 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
   let curPts: SketchPt[] = [] // in-progress polyline points (plane-local mm)
   let anchor: SketchPt | null = null // rect first corner / circle centre
   let hover: SketchPt | null = null
+  let editingId: string | null = null // re-entry: sketch node being edited (null = new sketch)
+  let editingHeight = DEFAULT_HEIGHT
 
   // ---------- Preview geometry (rebuilt on every state change) ----------
   const previewRoot = new THREE.Group()
@@ -278,6 +282,8 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
 
   const finish = (): void => {
     const prims = finalizeStrokes(strokes, curPts)
+    const wasEditing = editingId
+    const editH = editingHeight
     strokes = []
     curPts = []
     anchor = null
@@ -293,13 +299,36 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
         ? { type: 'circle', cx: r3(p.cx), cy: r3(p.cy), r: r3(p.r) }
         : { type: 'polyline', points: p.points.map((pt): SketchPt => [r3(pt[0]), r3(pt[1])]) },
     )
-    useStore.getState().addShape({
-      kind: 'sketch',
-      sketch: { profiles: rounded, height: DEFAULT_HEIGHT },
-      size: [r3(w), r3(h), DEFAULT_HEIGHT],
-      transform: { position: frame.origin, rotation: eulerForNormal(frame.normal, frame.xAxis) },
-      name: 'Sketch',
-    })
+    if (wasEditing) {
+      // Re-entry: replace the spec in place, keep the node's current height.
+      useStore.getState().updateNode(wasEditing, {
+        sketch: { profiles: rounded, height: editH },
+        size: [r3(w), r3(h), editH],
+      })
+    } else {
+      useStore.getState().addShape({
+        kind: 'sketch',
+        sketch: { profiles: rounded, height: DEFAULT_HEIGHT },
+        size: [r3(w), r3(h), DEFAULT_HEIGHT],
+        transform: { position: frame.origin, rotation: eulerForNormal(frame.normal, frame.xAxis) },
+        name: 'Sketch',
+      })
+    }
+    scene.requestRender()
+  }
+
+  // Re-entry: load an existing sketch node's profiles into the overlay as
+  // committed strokes; re-finish replaces the spec (see finish()).
+  const edit = (id: string, profiles: SketchPrim[], height: number): void => {
+    editingId = id
+    editingHeight = height
+    tool = 'polyline'
+    curPts = []
+    anchor = null
+    setActive(true)
+    strokes = JSON.parse(JSON.stringify(profiles)) as SketchPrim[]
+    updateChip()
+    rebuildPreview()
     scene.requestRender()
   }
 
@@ -312,6 +341,7 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
       canvas.style.cursor = 'crosshair'
     } else {
       canvas.style.cursor = ''
+      editingId = null
       strokes = []
       curPts = []
       anchor = null
@@ -425,7 +455,32 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
   canvas.addEventListener('pointerdown', onPointerDown, true)
   canvas.addEventListener('pointerup', onPointerUp, true)
   canvas.addEventListener('pointermove', onPointerMove)
+  // Double-click while the tool is idle: pick a mesh; if it belongs to a
+  // sketch node, re-enter the overlay with that node's profiles pre-loaded.
+  const onIdleDblClick = (e: MouseEvent): void => {
+    if (active || disposed) return
+    const rect = canvas.getBoundingClientRect()
+    const ndc = new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1,
+    )
+    raycaster.setFromCamera(ndc, scene.camera)
+    const hits = raycaster.intersectObjects(scene.objectsRoot.children, true)
+    for (const h of hits) {
+      const ud = (h.object as THREE.Object3D).userData as { nodeId?: string } | undefined
+      if (!ud || typeof ud.nodeId !== 'string') continue
+      const node = useStore.getState().doc.nodes[ud.nodeId] as
+        | { id?: string; kind?: string; sketch?: { profiles: SketchPrim[]; height: number } }
+        | undefined
+      if (node && node.kind === 'sketch' && node.sketch) {
+        edit(ud.nodeId, node.sketch.profiles, node.sketch.height ?? DEFAULT_HEIGHT)
+        return
+      }
+    }
+  }
+
   canvas.addEventListener('dblclick', onDblClick)
+  canvas.addEventListener('dblclick', onIdleDblClick)
   window.addEventListener('keydown', onKeyDown, true)
 
   // ---------- Debug hooks (e2e) ----------
@@ -436,6 +491,7 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
     strokes: strokes.length,
     curPts: curPts.length,
     anchor: anchor !== null,
+    editing: editingId,
   })
   // Plane-local (u, v) mm → PAGE coordinates (for page.mouse.click in e2e).
   ;(window as any).__bf.debugSketchScreen = (u: number, v: number): [number, number] | null => {
@@ -446,6 +502,18 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
     return [rect.left + ((p.x + 1) / 2) * rect.width, rect.top + ((1 - p.y) / 2) * rect.height]
   }
   ;(window as any).__bf.debugSketchFinish = () => finish()
+  // Re-entry helper (e2e): open the first sketch node in the doc for editing.
+  ;(window as any).__bf.debugSketchReenter = (): string | null => {
+    const nodes = useStore.getState().doc.nodes
+    for (const id of Object.keys(nodes)) {
+      const n = nodes[id] as { kind?: string; sketch?: { profiles: SketchPrim[]; height: number } } | undefined
+      if (n && n.kind === 'sketch' && n.sketch) {
+        edit(id, n.sketch.profiles, n.sketch.height ?? DEFAULT_HEIGHT)
+        return id
+      }
+    }
+    return null
+  }
 
   const dispose = (): void => {
     if (disposed) return
@@ -454,6 +522,7 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
     canvas.removeEventListener('pointerup', onPointerUp, true)
     canvas.removeEventListener('pointermove', onPointerMove)
     canvas.removeEventListener('dblclick', onDblClick)
+    canvas.removeEventListener('dblclick', onIdleDblClick)
     window.removeEventListener('keydown', onKeyDown, true)
     chip.remove()
     scene.scene.remove(previewRoot)
@@ -461,12 +530,14 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
     delete (window as any).__bf.debugSketch
     delete (window as any).__bf.debugSketchScreen
     delete (window as any).__bf.debugSketchFinish
+    delete (window as any).__bf.debugSketchReenter
   }
 
   updateChip()
 
   return {
     setActive,
+    edit,
     isActive: () => active,
     dispose,
   }

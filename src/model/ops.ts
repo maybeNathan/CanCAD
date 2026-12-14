@@ -226,6 +226,8 @@ export type NodePatch = Partial<Omit<DocNode, 'id' | 'type' | 'parentId'>> & {
   transform?: Partial<DocNode['transform']> | DocNode['transform']
   /** Sketch payload — applies to shape nodes with kind 'sketch' (height edits, re-draws). */
   sketch?: SketchSpec
+  /** Node size (bbox) — sketch re-edit replaces it with the new profile extent. */
+  size?: Vec3
 }
 
 function applyTransformPatch(cur: DocNode['transform'], patch: NodePatch['transform']): void {

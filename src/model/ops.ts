@@ -12,6 +12,7 @@ import type {
   ShapeKind,
   ShapeNode,
   ShellSpec,
+  SketchSpec,
   Vec3,
   BlendSpec,
 } from './types'
@@ -185,6 +186,8 @@ export interface AddShapeInit {
   name?: string
   transform?: Partial<Pick<ShapeNode['transform'], 'position' | 'rotation'>> & Partial<ShapeNode['transform']>
   hole?: boolean
+  /** Sketch payload — only meaningful for kind 'sketch'. */
+  sketch?: SketchSpec
 }
 
 export function addShape(
@@ -210,6 +213,7 @@ export function addShape(
     hole: init.hole ?? false,
     hidden: false,
     locked: false,
+    sketch: init.sketch,
   }
   // addShape only adds a new node — no existing nodes need new identity.
   const d = { ...doc, nodes: { ...doc.nodes }, rootOrder: [...doc.rootOrder] }
@@ -220,6 +224,8 @@ export function addShape(
 
 export type NodePatch = Partial<Omit<DocNode, 'id' | 'type' | 'parentId'>> & {
   transform?: Partial<DocNode['transform']> | DocNode['transform']
+  /** Sketch payload — applies to shape nodes with kind 'sketch' (height edits, re-draws). */
+  sketch?: SketchSpec
 }
 
 function applyTransformPatch(cur: DocNode['transform'], patch: NodePatch['transform']): void {

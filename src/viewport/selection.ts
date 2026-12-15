@@ -4,11 +4,13 @@ import * as THREE from 'three'
 import { useStore } from '../model/store'
 import { worldBBox } from '../geometry/evaluate'
 import type { Vec3 } from '../model/types'
+import { docSnapCandidates, findSnapTarget, type SnapCandidate } from './snap'
 import type { ViewportScene } from './scene'
 
 type PosPatch = { transform: { position: Vec3 } }
 
 const DRAG_THRESHOLD = 4 // px before a left drag becomes marquee / move
+const SNAP_THRESHOLD_PX = 12 // geometry-snap capture radius (screen px)
 
 export interface ViewportSelection {
   dispose(): void
@@ -68,6 +70,8 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
     plane: THREE.Plane
     planePoint: THREE.Vector3
     hitPoint: THREE.Vector3
+    /** world-space snap points of non-moving nodes, built at drag start (v1 geometry snap) */
+    snapCandidates: SnapCandidate[]
   }
   let dragState: DragState | null = null
 
@@ -101,6 +105,7 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
       plane: new THREE.Plane(new THREE.Vector3(0, 0, 1), 0),
       planePoint: new THREE.Vector3(),
       hitPoint: new THREE.Vector3(),
+      snapCandidates: [],
     }
     controls.enabled = false
   }
@@ -206,6 +211,10 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
     for (const id of movable) {
       dragState!.basePositions[id] = [...doc.nodes[id].transform.position] as [number, number, number]
     }
+    // Geometry-snap targets: snap points of every non-moving, visible, top-level shape.
+    dragState!.snapCandidates = doc.settings.snapEnabled
+      ? docSnapCandidates(doc, new Set(movable))
+      : []
     state.beginInteraction()
     controls.enabled = false
   }
@@ -217,12 +226,36 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
     raycaster.setFromCamera(pointer, scene.camera) // live (ortho-aware)
     const cur = new THREE.Vector3()
     if (!raycaster.ray.intersectPlane(ds.plane, cur)) return
-    const dx = cur.x - ds.hitPoint.x
-    const dy = cur.y - ds.hitPoint.y
 
     const doc = useStore.getState().doc
     const settings = doc.settings
-    const step = settings.snapEnabled ? settings.gridStep : 0
+    let dx = cur.x - ds.hitPoint.x
+    let dy = cur.y - ds.hitPoint.y
+
+    // Geometry snap (v1): when the cursor is within SNAP_THRESHOLD_PX (screen)
+    // of another node's snap point, the grabbed point lands exactly on that
+    // target and geometry snap wins over grid snap.
+    let snapped = false
+    if (settings.snapEnabled && ds.snapCandidates.length > 0) {
+      const rect = canvas.getBoundingClientRect()
+      const target = findSnapTarget(
+        ds.snapCandidates,
+        (p) => {
+          const v = new THREE.Vector3(p[0], p[1], p[2]).project(scene.camera)
+          return { x: ((v.x + 1) / 2) * rect.width, y: ((1 - v.y) / 2) * rect.height }
+        },
+        { x: e.clientX - rect.left, y: e.clientY - rect.top },
+        SNAP_THRESHOLD_PX,
+        (id) => id in ds.basePositions,
+      )
+      if (target) {
+        dx = target.point[0] - ds.hitPoint.x
+        dy = target.point[1] - ds.hitPoint.y
+        snapped = true
+      }
+    }
+
+    const step = !snapped && settings.snapEnabled ? settings.gridStep : 0
     const patches: Record<string, PosPatch> = {}
     for (const [id, base] of Object.entries(ds.basePositions)) {
       const node = doc.nodes[id]
@@ -280,6 +313,7 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
         plane: new THREE.Plane(new THREE.Vector3(0, 0, 1), 0),
         planePoint: new THREE.Vector3(),
         hitPoint: new THREE.Vector3(),
+        snapCandidates: [],
       }
       controls.enabled = false
     } else {
@@ -297,6 +331,7 @@ export function createSelection(scene: ViewportScene): ViewportSelection {
         plane: new THREE.Plane(new THREE.Vector3(0, 0, 1), 0),
         planePoint: new THREE.Vector3(),
         hitPoint: new THREE.Vector3(),
+        snapCandidates: [],
       }
       controls.enabled = false
     }

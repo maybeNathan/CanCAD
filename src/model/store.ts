@@ -13,6 +13,7 @@ import {
   groupNodes,
   mirrorNodes,
   pasteSubtree,
+  patternNodes,
   repeatDuplicate,
   scaleNodes,
   setHole,
@@ -23,6 +24,7 @@ import {
   type AddShapeInit,
   type Clipboard,
   type NodePatch,
+  type PatternSpec,
 } from './ops'
 
 const HISTORY_CAP = 200
@@ -90,6 +92,7 @@ export interface StoreState {
   mirror: (axis: 0 | 1 | 2) => void
   align: (axis: 0 | 1 | 2, mode: 'min' | 'center' | 'max', bboxes: Record<string, BBox>) => void
   distribute: (axis: 0 | 1 | 2, mode: 'centers' | 'gaps', bboxes: Record<string, BBox>) => void
+  pattern: (spec: PatternSpec) => void
   dropToWorkplane: (bboxes: Record<string, BBox>) => void
   scaleSelected: (factor: Vec3, pivot: Vec3) => void
   select: (ids: string[]) => void
@@ -283,6 +286,13 @@ export const useStore = create<StoreState>((set, get) => {
       const ids = [...get().selection]
       if (ids.length < 3) return
       mutate((doc) => distributeNodes(doc, ids, axis, mode, bboxes))
+      set({ lastDuplicate: null })
+    },
+
+    pattern: (spec) => {
+      const ids = [...get().selection]
+      if (ids.length === 0) return
+      mutate((doc) => patternNodes(doc, ids, spec).doc)
       set({ lastDuplicate: null })
     },
 

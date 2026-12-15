@@ -967,6 +967,14 @@ function MultiInspector({
   const updateNodes = useStore((s) => s.updateNodes)
 
   const [distMode, setDistMode] = useState<'centers' | 'gaps'>('centers')
+  const patternFn = useStore((s) => s.pattern)
+  const [patMode, setPatMode] = useState<'linear' | 'circular'>('linear')
+  const [patCount, setPatCount] = useState(4)
+  const [patAxis, setPatAxis] = useState<0 | 1 | 2>(0)
+  const [patSpacing, setPatSpacing] = useState(10)
+  const [patAngle, setPatAngle] = useState(360)
+  const [patCx, setPatCx] = useState(0)
+  const [patCy, setPatCy] = useState(0)
 
   const handleSetHole = () => {
     const newMode = solidMode === 'solid' ? 'hole' : 'solid'
@@ -997,6 +1005,17 @@ function MultiInspector({
       bboxes[id] = { min: [bb.min[0], bb.min[1], bb.min[2]] as [number, number, number], max: [bb.max[0], bb.max[1], bb.max[2]] as [number, number, number] }
     }
     distributeFn(axis, mode, bboxes)
+  }
+
+  const handlePattern = () => {
+    patternFn({
+      mode: patMode,
+      count: patCount,
+      axis: patAxis,
+      spacing: patSpacing,
+      center: [patCx, patCy, 0],
+      angle: patAngle,
+    })
   }
 
   const handleMirror = (axis: 0 | 1 | 2) => {
@@ -1111,6 +1130,38 @@ function MultiInspector({
             style={{ fontSize: 10, opacity: distMode === 'gaps' ? 1 : 0.6 }}
             onClick={() => setDistMode('gaps')}
           >by gaps</button>
+        </div>
+      </div>
+
+      {/* Pattern — linear & circular arrays of the selection */}
+      <div className="bf-section">
+        <div className="bf-section-header">Pattern</div>
+        <div data-bf="pattern" className="bf-flex-row" style={{ gap: 4, padding: '4px 10px 6px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <button data-pat="linear" className="bf-btn" style={{ fontSize: 10, opacity: patMode === 'linear' ? 1 : 0.6 }} onClick={() => setPatMode('linear')}>linear</button>
+          <button data-pat="circular" className="bf-btn" style={{ fontSize: 10, opacity: patMode === 'circular' ? 1 : 0.6 }} onClick={() => setPatMode('circular')}>circular</button>
+          <span className="bf-field-label" style={{ fontSize: 10 }}>n</span>
+          <input data-pat="count" type="number" min={2} max={100} value={patCount} onChange={(e) => setPatCount(Number(e.target.value))} style={{ width: 48, fontSize: 11 }} />
+          {patMode === 'linear' ? (
+            <>
+              <select data-pat="axis" value={patAxis} onChange={(e) => setPatAxis(Number(e.target.value) as 0 | 1 | 2)} style={{ fontSize: 11 }}>
+                <option value={0}>X</option>
+                <option value={1}>Y</option>
+                <option value={2}>Z</option>
+              </select>
+              <span className="bf-field-label" style={{ fontSize: 10 }}>mm</span>
+              <input data-pat="spacing" type="number" value={patSpacing} onChange={(e) => setPatSpacing(Number(e.target.value))} style={{ width: 56, fontSize: 11 }} />
+            </>
+          ) : (
+            <>
+              <span className="bf-field-label" style={{ fontSize: 10 }}>deg</span>
+              <input data-pat="angle" type="number" value={patAngle} onChange={(e) => setPatAngle(Number(e.target.value))} style={{ width: 56, fontSize: 11 }} />
+              <span className="bf-field-label" style={{ fontSize: 10 }}>cx</span>
+              <input data-pat="cx" type="number" value={patCx} onChange={(e) => setPatCx(Number(e.target.value))} style={{ width: 56, fontSize: 11 }} />
+              <span className="bf-field-label" style={{ fontSize: 10 }}>cy</span>
+              <input data-pat="cy" type="number" value={patCy} onChange={(e) => setPatCy(Number(e.target.value))} style={{ width: 56, fontSize: 11 }} />
+            </>
+          )}
+          <button data-pat="apply" className="bf-btn" style={{ fontSize: 10 }} disabled={ids.length === 0} title={ids.length === 0 ? 'Select objects first' : `Pattern the selection: ${patMode}, ${patCount} total`} onClick={handlePattern}>apply</button>
         </div>
       </div>
 

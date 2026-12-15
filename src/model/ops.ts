@@ -926,3 +926,118 @@ export function scaleNodes(
 
   return d
 }
+// ── Linear & circular patterns ─────────────────────────────────────────────
+
+/** Pattern spec for patternNodes(). `count` INCLUDES the original selection
+ *  (count 3 = original + 2 copies).
+ *  Linear: copies step `spacing` mm along `axis` (applied in the frame of the
+ *  selected node, like duplicateNodes).
+ *  Circular: copies are rotated around the Z axis through `center` by a total
+ *  sweep of `angle` degrees; a full 360° uses count steps (no duplicate lands
+ *  on 0°), a partial angle uses count-1 steps. Copy orientation follows the
+ *  circle (world-Z pre-rotation), so radial parts stay radial.
+ *  v1 limitations: patterns duplicate the selection as plain nodes (not a
+ *  parametric pattern node); circular is around Z only. */
+export interface PatternSpec {
+  mode: 'linear' | 'circular'
+  count: number
+  axis?: 0 | 1 | 2 // linear, default 0 (X)
+  spacing?: number // linear, mm between copies, default 10
+  center?: Vec3 // circular, default [0, 0, 0]
+  angle?: number // circular, total sweep in degrees, default 360
+}
+
+export const PATTERN_MAX_COUNT = 100
+
+/** Round to 1e-6 like roundVec, and normalize -0 to 0 so the doc stays
+ *  JSON-stable (JSON.stringify(-0) is "0", which would break round-trips). */
+function patternRound(v: Vec3): Vec3 {
+  return v.map((x) => {
+    const r = Math.round(x * 1e6) / 1e6
+    return r === 0 ? 0 : r
+  }) as Vec3
+}
+
+export function patternNodes(
+  doc: Doc,
+  ids: string[],
+  spec: PatternSpec,
+): { doc: Doc; ids: string[] } {
+  const count = Math.min(PATTERN_MAX_COUNT, Math.round(spec.count ?? 0))
+  if (ids.length === 0 || !Number.isFinite(count) || count < 2) return { doc, ids: [] }
+
+  let d = doc
+  const created: string[] = []
+
+  // Duplicate with ZERO offset, then transform the copies ourselves:
+  // duplicateNodes adds its offset to group children too (in the children's
+  // local frame), which double-shifts a group in world space. Patterns move
+  // only the selected nodes; group children keep their relative placement.
+  const duplicateStep = (): Record<string, string> => {
+    const { doc: d2, ids: map } = duplicateNodes(d, ids, [0, 0, 0])
+    d = d2
+    for (const sid of ids) {
+      const nid = map[sid]
+      if (nid) created.push(nid)
+    }
+    return map
+  }
+
+  if (spec.mode === 'circular') {
+    const c = spec.center ?? ([0, 0, 0] as Vec3)
+    const angle = spec.angle ?? 360
+    if (!Number.isFinite(angle) || Math.abs(angle) < 1e-9 || Math.abs(angle) > 3600) {
+      return { doc, ids: [] }
+    }
+    // Full circles: count steps (the wrap-around copy would collide with the
+    // original); partial sweeps: count-1 steps so the last copy lands on the
+    // end angle.
+    const step = Math.abs(angle) >= 360 - 1e-9 ? angle / count : angle / (count - 1)
+    for (let i = 1; i < count; i++) {
+      const theta = (step * i * Math.PI) / 180
+      const map = duplicateStep()
+      const cos = Math.cos(theta)
+      const sin = Math.sin(theta)
+      for (const sid of ids) {
+        const nid = map[sid]
+        const node = nid ? d.nodes[nid] : undefined
+        if (!node) continue
+        const p = node.transform.position
+        const dx = p[0] - c[0]
+        const dy = p[1] - c[1]
+        node.transform.position = patternRound([
+          c[0] + dx * cos - dy * sin,
+          c[1] + dx * sin + dy * cos,
+          p[2],
+        ])
+        // Orientation follows the circle: pre-multiply by a world-Z rotation.
+        const q = new THREE.Quaternion()
+          .setFromAxisAngle(new THREE.Vector3(0, 0, 1), theta)
+          .multiply(eulerToQuat(node.transform.rotation))
+        node.transform.rotation = patternRound(quatToEuler(q))
+      }
+    }
+    return { doc: d, ids: created }
+  }
+
+  // Linear
+  const axis = spec.axis ?? 0
+  const spacing = spec.spacing ?? 10
+  if (!Number.isFinite(spacing) || Math.abs(spacing) < 1e-9) return { doc, ids: [] }
+  for (let i = 1; i < count; i++) {
+    const map = duplicateStep()
+    const step = spacing * i
+    for (const sid of ids) {
+      const nid = map[sid]
+      const node = nid ? d.nodes[nid] : undefined
+      if (!node) continue
+      const p = node.transform.position
+      node.transform.position = patternRound([
+        p[0] + (axis === 0 ? step : 0),
+        p[1] + (axis === 1 ? step : 0),
+        p[2] + (axis === 2 ? step : 0),
+      ])
+    }
+  }
+  return { doc: d, ids: created }
+}

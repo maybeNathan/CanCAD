@@ -85,6 +85,9 @@ export function createSync(scene: ViewportScene): ViewportSync {
         transparent: true,
         opacity: 0.35,
         depthWrite: false,
+        // DoubleSide so section-view cuts show a shaded interior (v1 has no
+        // cap geometry; the backfaces stand in for the cut surface).
+        side: THREE.DoubleSide,
       })
     }
     return new THREE.MeshStandardMaterial({
@@ -92,6 +95,9 @@ export function createSync(scene: ViewportScene): ViewportSync {
       roughness: 0.55,
       metalness: 0.05,
       flatShading: true,
+      // DoubleSide so section-view cuts show a shaded interior (v1 has no
+      // cap geometry; the backfaces stand in for the cut surface).
+      side: THREE.DoubleSide,
     })
   }
 

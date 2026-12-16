@@ -140,3 +140,30 @@ export async function brepStep(recipes: Recipe[]): Promise<Uint8Array> {
   if (!reply.step) throw new Error('STEP reply missing data')
   return reply.step as Uint8Array
 }
+
+/** STEP import through the shared worker: file bytes -> tessellated mesh. */
+export async function brepStepImport(data: Uint8Array): Promise<{ mesh: BrepMeshAsset; ms: number }> {
+  if (!workerReady) ensureWorker()
+  return workerReady!.then(() => {
+    const id = `req-${nextId++}`
+    return new Promise<OkReply>((resolve, reject) => {
+      // Same hang-protection as request(): recycle the worker if OCCT never answers.
+      const timer = setTimeout(() => {
+        if (!pendingMap.has(id)) return
+        worker?.terminate()
+        worker = null
+        workerReady = null
+        status = 'idle'
+        rejectAll(new Error('STEP import timed out — is the file valid?'))
+      }, REQUEST_TIMEOUT_MS)
+      pendingMap.set(id, {
+        resolve: (v: OkReply) => { clearTimeout(timer); resolve(v) },
+        reject: (e: Error) => { clearTimeout(timer); reject(e) },
+      })
+      worker!.postMessage({ op: 'step-import', id, data })
+    })
+  }).then((reply) => {
+    if (!reply.mesh) throw new Error('STEP import reply missing mesh')
+    return { mesh: reply.mesh as unknown as BrepMeshAsset, ms: reply.ms }
+  })
+}

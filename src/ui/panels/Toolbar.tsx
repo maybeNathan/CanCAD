@@ -8,6 +8,7 @@ import { pickFile, downloadBlob } from '../../io/browser'
 import { serializeDoc, parseDoc, importMeshAsShape, findSideBySidePosition, meshLargestDim } from '../../io/project'
 import { exportDoc, exportPartsZip } from '../../io/exportDoc'
 import { parseSTL } from '../../io/stl'
+import { brepStepImport } from '../../brep/client'
 import { parseOBJ } from '../../io/obj'
 import { parse3MF } from '../../io/threemf'
 import { importSVGAsShape } from '../../io/svg'
@@ -235,7 +236,11 @@ export default function Toolbar() {
     const lower = file.name.toLowerCase()
     let meshes: Array<{ positions: number[]; indices: number[]; partName?: string }>
 
-    if (lower.endsWith('.stl')) {
+    if (lower.endsWith('.step') || lower.endsWith('.stp')) {
+      // STEP goes through the B-rep worker (OCCT); result is one tessellated mesh.
+      const r = await brepStepImport(new Uint8Array(buf))
+      meshes = [{ positions: Array.from(r.mesh.positions), indices: Array.from(r.mesh.indices) }]
+    } else if (lower.endsWith('.stl')) {
       meshes = [parseSTL(buf)]
     } else if (lower.endsWith('.3mf')) {
       const parsed = await parse3MF(buf)
@@ -298,7 +303,7 @@ export default function Toolbar() {
   // inch-fix toast for parts smaller than 8 mm, and a warning toast for broken
   // meshes that had to be repaired (welded / rebuilt).
   const importFiles = useCallback(async (files: File[]) => {
-    const list = files.filter((f) => /\.(stl|obj|3mf|svg)$/i.test(f.name))
+    const list = files.filter((f) => /\.(stl|obj|3mf|svg|step|stp)$/i.test(f.name))
     if (list.length === 0) return
     const allIds: string[] = []
     const meshIds: string[] = []
@@ -609,7 +614,7 @@ export default function Toolbar() {
         <input
           ref={importInputRef}
           type="file"
-          accept=".stl,.obj,.3mf,.svg"
+          accept=".stl,.obj,.3mf,.svg,.step,.stp"
           multiple
           style={{ display: 'none' }}
           onChange={onImportChange}

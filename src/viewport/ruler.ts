@@ -16,10 +16,14 @@
 // handles and Ctrl-drag orbit all work with them visible. The toolbar button /
 // R key toggle visibility (localStorage 'cancad:rulers').
 import * as THREE from 'three'
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2'
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry'
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial'
 import { useStore } from '../model/store'
-import { worldBBox } from '../geometry/evaluate'
+import { worldBBox, evaluateWorld } from '../geometry/evaluate'
+import { minSurfaceDistance, soupFromManifoldMesh } from '../geometry/meshDistance'
 import { eulerToQuat } from '../model/ops'
-import type { Vec3 } from '../model/types'
+import type { Vec3, Doc } from '../model/types'
 import type { ViewportScene } from './scene'
 
 const TICK_COLOR = 0x8a96a3
@@ -163,6 +167,18 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
   const lineX = makeRulerLine(lineGroup, DIM_COLOR, 0.9, 941)
   const lineY = makeRulerLine(lineGroup, DIM_COLOR, 0.9, 941)
 
+  // True surface-to-surface measurement line (exactly two shape nodes selected):
+  // a 3D fat line between the closest points, amber to stand out from the blue dims.
+  const measureGeo = new LineSegmentsGeometry()
+  measureGeo.setPositions([0, 0, 0, 0, 0, 0])
+  const measureMat = new LineMaterial({ color: 0xff9800, linewidth: 2.5, depthTest: false, depthWrite: false, transparent: true, opacity: 0.95 })
+  measureMat.resolution.set(scene.renderer.domElement.width || 1, scene.renderer.domElement.height || 1)
+  const measureLine = new LineSegments2(measureGeo, measureMat)
+  measureLine.renderOrder = 942
+  measureLine.raycast = () => {}
+  measureLine.visible = false
+  lineGroup.add(measureLine)
+
   // ---------- HTML labels ----------
   const makeLabel = (style: string, editable: boolean): HTMLDivElement => {
     const div = document.createElement('div')
@@ -180,7 +196,8 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
   const labelW = makeLabel(`background:${DIM_BG};color:#fff;`, true)
   const labelD = makeLabel(`background:${DIM_BG};color:#fff;`, true)
   const labelH = makeLabel(`background:${DIM_BG};color:#fff;`, true)
-  const dimLabels = [labelX, labelY, labelW, labelD, labelH]
+  const labelM = makeLabel('background:rgba(255,152,0,0.95);color:#fff;', false)
+  const dimLabels = [labelX, labelY, labelW, labelD, labelH, labelM]
 
   const tickLabels: HTMLDivElement[] = []
   const makeTickLabel = (): HTMLDivElement => {
@@ -331,11 +348,36 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
   }
 
   // ---------- Selection measurements ----------
+  // Triangle soups of shape nodes, cached by node content (kind/size/transform/params/hole)
+  // so refreshDim (which runs on every doc change, including drags) doesn't re-tessellate.
+  const soupCache = new Map<string, Float32Array | null>()
+  const soupOf = (d: Doc, id: string): Float32Array | null => {
+    const node = d.nodes[id]
+    if (!node || node.type !== 'shape') return null
+    const key = `${id}|${JSON.stringify([node.kind, node.size, node.transform, node.params, node.hole])}`
+    if (soupCache.has(key)) return soupCache.get(key) ?? null
+    if (soupCache.size > 64) soupCache.clear()
+    let soup: Float32Array | null = null
+    try {
+      const world = evaluateWorld(d, id) // cached upstream by evaluate.ts
+      try {
+        soup = soupFromManifoldMesh(world.getMesh())
+      } finally {
+        world.delete()
+      }
+    } catch {
+      soup = null
+    }
+    soupCache.set(key, soup)
+    return soup
+  }
+
   const refreshDim = (): void => {
     lineX.visible = false
     lineY.visible = false
     lineX.update()
     lineY.update()
+    measureLine.visible = false
     hideDimLabels()
 
     const store = useStore.getState()
@@ -404,6 +446,34 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
     showLabel(labelW, centerW, `W ${fmt(bw)}`)
     showLabel(labelD, centerD, `D ${fmt(bd)}`)
     showLabel(labelH, centerH, `H ${fmt(bh)}`)
+
+    // True surface-to-surface distance: exactly two shape nodes selected. The W/D/H
+    // labels above are bbox approximations; this is the real closest-point distance
+    // between the two tessellated surfaces (amber line + label). Cached per node
+    // content so drags don't re-tessellate on every mouse-move.
+    if (sel.length === 2) {
+      const idA = sel[0]
+      const idB = sel[1]
+      const nodeA = doc.nodes[idA]
+      const nodeB = doc.nodes[idB]
+      if (nodeA?.type === 'shape' && nodeB?.type === 'shape') {
+        const soupA = soupOf(doc, idA)
+        const soupB = soupOf(doc, idB)
+        if (soupA && soupB) {
+          const hit = minSurfaceDistance(soupA, soupB)
+          if (hit && isFinite(hit.dist)) {
+            measureGeo.setPositions([...hit.pa, ...hit.pb])
+            measureLine.visible = true
+            const mid = new THREE.Vector3(
+              (hit.pa[0] + hit.pb[0]) / 2,
+              (hit.pa[1] + hit.pb[1]) / 2,
+              (hit.pa[2] + hit.pb[2]) / 2,
+            )
+            showLabel(labelM, mid, `⇹ ${fmt(hit.dist)} mm`)
+          }
+        }
+      }
+    }
     // No requestRender() here: layoutLabels runs FROM the render-needed callback, and
     // requestRender() calls those callbacks synchronously → infinite recursion.
   }

@@ -172,10 +172,18 @@ export function createRuler(scene: ViewportScene): ViewportRuler {
   const measureGeo = new LineSegmentsGeometry()
   measureGeo.setPositions([0, 0, 0, 0, 0, 0])
   const measureMat = new LineMaterial({ color: 0xff9800, linewidth: 2.5, depthTest: false, depthWrite: false, transparent: true, opacity: 0.95 })
-  measureMat.resolution.set(scene.renderer.domElement.width || 1, scene.renderer.domElement.height || 1)
+  // LineMaterial resolves pixel-width lines against the drawing-buffer size; sync.ts
+  // refreshes its own selection material per render for exactly this reason. Setting
+  // resolution once at construction (before the canvas is sized) collapses the line.
+  const updateMeasureResolution = (): void => {
+    measureMat.resolution.set(scene.renderer.domElement.width, scene.renderer.domElement.height)
+  }
+  updateMeasureResolution()
+  scene.onRenderNeeded(updateMeasureResolution)
   const measureLine = new LineSegments2(measureGeo, measureMat)
   measureLine.renderOrder = 942
   measureLine.raycast = () => {}
+  measureLine.frustumCulled = false // positions change per selection; stale bounds would cull the line
   measureLine.visible = false
   lineGroup.add(measureLine)
 

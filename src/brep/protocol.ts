@@ -95,7 +95,14 @@ export interface StepRequest {
   recipes: Recipe[]
 }
 
-export type WorkerRequest = BuildRequest | EdgesRequest | StepRequest
+export interface StepImportRequest {
+  op: 'step-import'
+  id: string
+  /** STEP file bytes (ISO-10303-21). */
+  data: Uint8Array
+}
+
+export type WorkerRequest = BuildRequest | EdgesRequest | StepRequest | StepImportRequest
 
 // Tessellated mesh returned for 'build'. Buffers are transferred (detached).
 export interface BrepMesh {

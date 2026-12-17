@@ -18,6 +18,8 @@ const UNSUPPORTED: Record<string, string> = {
   mesh: 'imported mesh, not a parametric solid',
   screw: 'complex threaded geometry not yet supported',
   spring: 'helical sweep not yet supported',
+  thread: 'complex threaded geometry not yet supported',
+  threadedHole: 'complex threaded geometry not yet supported',
   paraboloid: 'curved revolve profile not yet supported for fillets',
 }
 

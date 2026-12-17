@@ -26,6 +26,7 @@ export type ShapeKind =
   | 'nut'
   | 'spring'
   | 'thread' // ISO metric threaded rod (external)
+  | 'threadedHole' // host block with true internal ISO thread
   | 'text'
   | 'mesh' // imported mesh; params.assetId references Doc.assets
 

@@ -21,6 +21,7 @@ import { def as screw } from './screw'
 import { def as nut } from './nut'
 import { def as spring } from './spring'
 import { def as thread } from './thread'
+import { def as threadedHole } from './threadedHole'
 import { def as text } from './text'
 import { def as mesh } from './mesh'
 
@@ -48,6 +49,7 @@ export const SHAPES: Partial<Record<ShapeKind, ShapeDef>> = {
   nut,
   spring,
   thread,
+  threadedHole,
   text,
   mesh,
 }
@@ -76,5 +78,6 @@ export const SHAPE_LIST: ShapeDef[] = [
   nut,
   spring,
   thread,
+  threadedHole,
   text,
 ]

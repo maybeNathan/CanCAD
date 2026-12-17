@@ -24,32 +24,35 @@ export interface SnapTarget extends SnapCandidate {
   dist: number // px from cursor
 }
 
-/** Local-space snap points of a shape node. Shapes are centered on their local
- *  origin (fitToSize), so size is the full bbox: corners at ±size/2.
- *  Box-ish kinds get 8 corners + 12 edge midpoints + 6 face centers;
- *  round kinds get center + top/bottom axis points. */
+/** Local-space snap points of a shape node. The local origin is the CENTER OF
+ *  THE FOOTPRINT AT THE BOTTOM (fitToSize / ARCHITECTURE.md): x/y span
+ *  ±size/2 but z runs from 0 (base) to h (top) — NOT ±h/2.
+ *  Box-ish kinds get 8 corners (z = 0 and z = h) + 12 edge midpoints
+ *  (bottom/top ring midpoints at z = 0/h, vertical-edge midpoints at z = h/2)
+ *  + 6 face centers (bottom [0,0,0], top [0,0,h], sides at z = h/2);
+ *  round kinds get bottom center, top center and middle axis points. */
 export function localSnapPoints(node: ShapeNode): Vec3[] {
   const [w, d, h] = node.size
   const hx = w / 2
   const hy = d / 2
-  const hz = h / 2
   if (ROUND_KINDS.has(node.kind)) {
     return [
       [0, 0, 0],
-      [0, 0, hz],
-      [0, 0, -hz],
+      [0, 0, h],
+      [0, 0, h / 2],
     ]
   }
   const pts: Vec3[] = []
-  // 8 corners
+  // 8 corners: x/y at ±size/2, z at 0 (bottom) and h (top)
   for (const sx of [-hx, hx])
     for (const sy of [-hy, hy])
-      for (const sz of [-hz, hz]) pts.push([sx, sy, sz])
-  // 12 edge midpoints (all sign combos with one zero coordinate)
+      for (const sz of [0, h]) pts.push([sx, sy, sz])
+  // 12 edge midpoints: bottom ring z=0, top ring z=h, vertical edges z=h/2
   for (const a of [-1, 1])
-    for (const b of [-1, 1]) pts.push([a * hx, b * hy, 0], [a * hx, 0, b * hz], [0, a * hy, b * hz])
-  // 6 face centers
-  pts.push([0, 0, hz], [0, 0, -hz], [hx, 0, 0], [-hx, 0, 0], [0, hy, 0], [0, -hy, 0])
+    for (const b of [-1, 1])
+      pts.push([a * hx, b * hy, 0], [a * hx, b * hy, h], [a * hx, b * hy, h / 2])
+  // 6 face centers: bottom, top, and the four sides at mid-height
+  pts.push([0, 0, 0], [0, 0, h], [hx, 0, h / 2], [-hx, 0, h / 2], [0, hy, h / 2], [0, -hy, h / 2])
   return pts
 }
 

@@ -49,6 +49,18 @@ setShellRunner(createWorkerShellRunner())
     // Lazy import avoids a static cycle (Viewport → drop → evaluate → kernel).
     return import('../viewport/drop').then((m) => m.placeNewShape(kind, scene))
   },
+  // Printability check (overhang analysis + red overlay) — Inspector + e2e.
+  runPrintCheck: (id: string, thresholdDeg = 45) => {
+    const scene = (window as any).__bf?.viewportScene
+    if (!scene) return { ok: false as const, reason: 'viewport not ready' }
+    return import('../viewport/printCheck').then((m) =>
+      m.runPrintCheck(scene, getState().doc, id, thresholdDeg),
+    )
+  },
+  clearPrintCheck: () => {
+    const scene = (window as any).__bf?.viewportScene
+    if (scene) import('../viewport/printCheck').then((m) => m.clearPrintCheck(scene))
+  },
 }
 
 function App() {

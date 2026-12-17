@@ -201,8 +201,11 @@ export async function listDesigns(storage?: StorageAdapter): Promise<IndexEntry[
 
 async function designExists(id: string, storage?: StorageAdapter): Promise<boolean> {
   await migrateLocalStorage()
-  const store = resolveStore(storage)
-  if (store) return store.getItem(`${DESIGN_KEY_PREFIX}${id}`) != null
+  // NOTE: must mirror loadDesign's path choice. saveDesign writes docs to
+  // IndexedDB when no adapter is injected, so in the browser (no storage
+  // param) the existence check has to hit IndexedDB too — checking
+  // localStorage here made listDesigns filter out every saved design.
+  if (storage) return storage.getItem(`${DESIGN_KEY_PREFIX}${id}`) != null
   const db = await openDB()
   const rec = await tx<{ id: string; value: string } | undefined>(
     db, DESIGN_STORE, 'readonly', (s) => s.get(id),
@@ -376,6 +379,46 @@ export async function renameDesign(
   entry.name = newName
   entry.updatedAt = new Date().toISOString()
   await writeIndex(index, storage)
+}
+
+// ── low-level IDB primitives ───────────────────────────────────────────────
+// Shared with versionHistory.ts (snapshot docs reuse the 'designs' store with
+// a 'boolforge:ver:' key prefix; version indexes live in the 'meta' store).
+
+/** Raw serialized value from the designs store, or null if missing. */
+export async function idbGetRaw(id: string): Promise<string | null> {
+  const db = await openDB()
+  const rec = await tx<{ id: string; value: string } | undefined>(
+    db, DESIGN_STORE, 'readonly', (s) => s.get(id),
+  )
+  return rec?.value ?? null
+}
+
+/** Write a raw serialized value to the designs store. */
+export async function idbPutRaw(id: string, value: string): Promise<void> {
+  const db = await openDB()
+  await tx(db, DESIGN_STORE, 'readwrite', (s) => s.put({ id, value }))
+}
+
+/** Delete a raw value from the designs store. */
+export async function idbDeleteRaw(id: string): Promise<void> {
+  const db = await openDB()
+  await tx(db, DESIGN_STORE, 'readwrite', (s) => s.delete(id))
+}
+
+/** Read a meta-store value, or null if missing. */
+export async function idbGetMeta(key: string): Promise<string | null> {
+  const db = await openDB()
+  const rec = await tx<{ key: string; value: string } | undefined>(
+    db, META_STORE, 'readonly', (s) => s.get(key),
+  )
+  return rec?.value ?? null
+}
+
+/** Write a meta-store value. */
+export async function idbPutMeta(key: string, value: string): Promise<void> {
+  const db = await openDB()
+  await tx(db, META_STORE, 'readwrite', (s) => s.put({ key, value }))
 }
 
 /**

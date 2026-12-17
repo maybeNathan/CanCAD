@@ -187,3 +187,80 @@
   font-size: 48px;
   opacity: 0.3;
 }
+
+/* ── Version history panel (roadmap §6) ───────────────────────────── */
+
+.bf-versions {
+  margin-top: 8px;
+  border-top: 1px solid var(--bf-border);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bf-versions-new {
+  display: flex;
+  gap: 4px;
+}
+
+.bf-versions-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--bf-border);
+  border-radius: 3px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 11px;
+  outline: none;
+}
+
+.bf-versions-input:focus {
+  border-color: var(--bf-accent);
+}
+
+.bf-versions-new .bf-btn {
+  height: 24px;
+  font-size: 11px;
+  padding: 0 8px;
+}
+
+.bf-version-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--bf-border);
+  border-radius: 4px;
+  background: #f8fafc;
+}
+
+.bf-version-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.bf-version-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1a1a2e;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-version-meta {
+  font-size: 10px;
+  color: #6b7785;
+}
+
+.bf-version-row .bf-btn {
+  height: 22px;
+  font-size: 10px;
+  padding: 0 6px;
+}
+
+.bf-versions-empty {
+  font-size: 11px;
+  color: #6b7785;
+}

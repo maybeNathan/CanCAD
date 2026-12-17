@@ -4,6 +4,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { listDesigns, loadDesign, deleteDesign, renameDesign, duplicateDesign, loadThumbnail, saveThumbnail, saveDesign, type StorageAdapter } from '../io/autosave'
 import { emptyDoc } from '../model/types'
+import { Versions } from './Versions'
 import './panels/Dashboard.css'
 
 export interface DashboardProps {
@@ -40,6 +41,7 @@ export function Dashboard({ onOpen, onNew, onClose, storage }: DashboardProps) {
   const [thumbs, setThumbs] = useState<Record<string, string | null>>({})
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
+  const [versionsFor, setVersionsFor] = useState<string | null>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
 
   // Refresh list after mutations (async IndexedDB).
@@ -179,10 +181,24 @@ export function Dashboard({ onOpen, onNew, onClose, storage }: DashboardProps) {
                     <button className="bf-btn" onClick={() => handleDuplicate(design.id)}>
                       Duplicate
                     </button>
+                    <button
+                      className="bf-btn"
+                      data-bf="versions-toggle"
+                      onClick={() => setVersionsFor(versionsFor === design.id ? null : design.id)}
+                    >
+                      Versions
+                    </button>
                     <button className="bf-btn bf-btn-danger" onClick={() => handleDelete(design.id)}>
                       Delete
                     </button>
                   </div>
+                  {versionsFor === design.id && (
+                    <Versions
+                      designId={design.id}
+                      storage={storage}
+                      onRestored={() => onOpen(design.id)}
+                    />
+                  )}
                 </div>
               </div>
             )

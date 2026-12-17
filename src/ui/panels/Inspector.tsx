@@ -9,6 +9,7 @@ import { rotateAboutCenter } from '../../viewport/pivot'
 import { getBrepApi, retryBrepMesh } from '../../geometry/brepRouting'
 import { useBrepStore } from '../../geometry/brepStore'
 import { useShellStore } from '../../geometry/shellStore'
+import { WallCheckSection } from './WallCheckSection'
 import { newId } from '../../model/ids'
 import type { EdgeRef, ShapeNode, GroupNode, Doc, ParamValue, FilletFeature, FilletEdges, ShellSpec, BlendSpec } from '../../model/types'
 import './panels.css'
@@ -289,6 +290,7 @@ function ShapeInspector({
       {/* B-rep edge fillets */}
       <FilletsSection node={node} />
       <PrintCheckSection node={node} />
+      <WallCheckSection node={node} />
 
       {/* Shell / hollow */}
       <ShellSection node={node} ids={[node.id]} />
@@ -954,6 +956,7 @@ function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number 
       {/* B-rep edge fillets (work on the group's combined boolean geometry) */}
       <FilletsSection node={node} />
       <PrintCheckSection node={node} />
+      <WallCheckSection node={node} />
 
       {/* Shell / hollow */}
       <ShellSection node={node} ids={[node.id]} />

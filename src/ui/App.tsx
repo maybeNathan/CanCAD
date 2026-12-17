@@ -49,6 +49,18 @@ setShellRunner(createWorkerShellRunner())
     // Lazy import avoids a static cycle (Viewport → drop → evaluate → kernel).
     return import('../viewport/drop').then((m) => m.placeNewShape(kind, scene))
   },
+  // Wall thickness check (inward raycast + amber overlay) — Inspector + e2e.
+  runWallCheck: (id: string, minWallMm = 1.2) => {
+    const scene = (window as any).__bf?.viewportScene
+    if (!scene) return { ok: false as const, reason: 'viewport not ready' }
+    return import('../viewport/wallCheck').then((m) =>
+      m.runWallCheck(scene, getState().doc, id, minWallMm),
+    )
+  },
+  clearWallCheck: () => {
+    const scene = (window as any).__bf?.viewportScene
+    if (scene) import('../viewport/wallCheck').then((m) => m.clearWallCheck(scene))
+  },
 }
 
 function App() {

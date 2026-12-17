@@ -5,10 +5,14 @@ import { describe, it, expect } from 'vitest'
 import {
   listVersions,
   snapshotVersion,
+  snapshotCurrent,
   loadVersion,
   deleteVersion,
+  deleteAllVersions,
+  deleteDesignWithVersions,
   VERSION_CAP,
 } from '../src/io/versionHistory'
+import { saveDesign, loadDesign, listDesigns } from '../src/io/autosave'
 import { emptyDoc } from '../src/model/types'
 import { serializeDoc } from '../src/io/project'
 import type { Doc, ShapeNode, Vec3 } from '../src/model/types'
@@ -167,5 +171,99 @@ describe('isolation and caps', () => {
     await snapshotVersion('design-x', makeBoxDoc(), 'fresh', storage)
     const list = await listVersions('design-x', storage)
     expect(list.map((v) => v.name)).toEqual(['fresh'])
+  })
+})
+
+describe('snapshotCurrent', () => {
+  it('snapshots the given doc and lists it like any other version', async () => {
+    const storage = makeFakeStorage()
+    const doc = makeBoxDoc('current-state', [10, 20, 30])
+    const meta = await snapshotCurrent('design-x', doc, 'live snapshot', storage)
+    expect(meta.name).toBe('live snapshot')
+
+    const list = await listVersions('design-x', storage)
+    expect(list.map((v) => v.name)).toEqual(['live snapshot'])
+
+    const loaded = await loadVersion('design-x', meta.id, storage)
+    expect(serializeDoc(loaded!)).toBe(serializeDoc(doc))
+  })
+
+  it('assigns a non-empty default name when the given name is blank', async () => {
+    const storage = makeFakeStorage()
+    const meta = await snapshotCurrent('design-x', makeBoxDoc(), '   ', storage)
+    expect(meta.name.trim().length).toBeGreaterThan(0)
+  })
+})
+
+describe('deleteAllVersions', () => {
+  it('removes all doc records and the index for that design', async () => {
+    const storage = makeFakeStorage()
+    await snapshotVersion('design-a', makeBoxDoc('A1'), 'a-1', storage)
+    await snapshotVersion('design-a', makeBoxDoc('A2'), 'a-2', storage)
+
+    await deleteAllVersions('design-a', storage)
+
+    // Index is gone and the list is empty.
+    expect(await listVersions('design-a', storage)).toEqual([])
+    expect(storage.getItem('boolforge:versions:design-a')).toBeNull()
+    // Every doc record for the design is really gone, not just unlisted.
+    for (const key of Object.keys(storage._data)) {
+      expect(key.startsWith('boolforge:ver:design-a:')).toBe(false)
+    }
+  })
+
+  it("leaves another design's versions untouched", async () => {
+    const storage = makeFakeStorage()
+    await snapshotVersion('design-a', makeBoxDoc('A'), 'a-snap', storage)
+    const bMeta = await snapshotVersion('design-b', makeBoxDoc('B'), 'b-snap', storage)
+
+    await deleteAllVersions('design-a', storage)
+
+    const lb = await listVersions('design-b', storage)
+    expect(lb.map((v) => v.name)).toEqual(['b-snap'])
+    const loadedB = await loadVersion('design-b', bMeta.id, storage)
+    expect(loadedB).not.toBeNull()
+    expect(loadedB!.name).toBe('B')
+  })
+
+  it('is a no-op for a design with no versions', async () => {
+    const storage = makeFakeStorage()
+    await expect(deleteAllVersions('ghost', storage)).resolves.toBeUndefined()
+  })
+})
+
+describe('deleteDesignWithVersions', () => {
+  it('deletes the design and its versions, leaving other designs untouched', async () => {
+    const storage = makeFakeStorage()
+    await saveDesign('design-1', makeBoxDoc('one'), storage)
+    await saveDesign('design-2', makeBoxDoc('two'), storage)
+    await snapshotVersion('design-1', makeBoxDoc('v1'), 'one-snap', storage)
+    await snapshotVersion('design-1', makeBoxDoc('v2'), 'one-older-snap', storage)
+    const bMeta = await snapshotVersion('design-2', makeBoxDoc('b'), 'two-snap', storage)
+
+    await deleteDesignWithVersions('design-1', storage)
+
+    // The design itself is gone.
+    expect(await loadDesign('design-1', storage)).toBeNull()
+    expect((await listDesigns(storage)).map((d) => d.id)).not.toContain('design-1')
+    // Its versions are gone too — index AND doc records.
+    expect(await listVersions('design-1', storage)).toEqual([])
+    expect(storage.getItem('boolforge:versions:design-1')).toBeNull()
+    for (const key of Object.keys(storage._data)) {
+      expect(key.startsWith('boolforge:ver:design-1:')).toBe(false)
+    }
+    // The other design and its versions are untouched.
+    const loaded2 = await loadDesign('design-2', storage)
+    expect(loaded2).not.toBeNull()
+    expect(loaded2!.name).toBe('two')
+    expect((await listVersions('design-2', storage)).map((v) => v.name)).toEqual(['two-snap'])
+    expect(await loadVersion('design-2', bMeta.id, storage)).not.toBeNull()
+  })
+
+  it('also works when the design has no versions', async () => {
+    const storage = makeFakeStorage()
+    await saveDesign('design-3', makeBoxDoc('three'), storage)
+    await deleteDesignWithVersions('design-3', storage)
+    expect(await loadDesign('design-3', storage)).toBeNull()
   })
 })

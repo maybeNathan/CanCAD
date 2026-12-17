@@ -421,9 +421,20 @@ export async function idbPutMeta(key: string, value: string): Promise<void> {
   await tx(db, META_STORE, 'readwrite', (s) => s.put({ key, value }))
 }
 
+/** Delete a meta-store record. */
+export async function idbDeleteMeta(key: string): Promise<void> {
+  const db = await openDB()
+  await tx(db, META_STORE, 'readwrite', (s) => s.delete(key))
+}
+
 /**
  * Duplicate a design. Copies the doc under a new id and updates the index.
  * Returns the new design id.
+ *
+ * NOTE: version history is deliberately NOT copied. Snapshots are keyed by the
+ * ORIGINAL design id (boolforge:ver:<designId>:<versionId>), so they stay
+ * attached to the original design; the copy starts with a clean history.
+ * Snapshot the copy separately if you need a restore point for it.
  */
 export async function duplicateDesign(
   id: string,

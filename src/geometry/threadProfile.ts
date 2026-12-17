@@ -23,15 +23,37 @@ export const ISO_COARSE: Record<string, ThreadSpec> = {
   M10: { d: 10, pitch: 1.5 },
 }
 
-const ENTRIES = Object.values(ISO_COARSE)
-
 // Coarse pitch of the ISO size nearest to nominal diameter d.
 export function pitchForDiameter(d: number): number {
-  let best = ENTRIES[0]
-  for (const e of ENTRIES) {
-    if (Math.abs(e.d - d) < Math.abs(best.d - d)) best = e
+  return ISO_COARSE[nearestIsoSize(d)].pitch
+}
+
+// Option list for the `size` select param (table order: M2 .. M10).
+export const ISO_SIZES = Object.keys(ISO_COARSE)
+
+// Name of the ISO size nearest to nominal diameter d (ties: the smaller one).
+export function nearestIsoSize(d: number): string {
+  let best = ISO_SIZES[0]
+  for (const name of ISO_SIZES) {
+    if (Math.abs(ISO_COARSE[name].d - d) < Math.abs(ISO_COARSE[best].d - d)) best = name
   }
-  return best.pitch
+  return best
+}
+
+// Validate a `size` select param value against the table.
+// Returns null when the param is missing/unknown so the caller can apply its
+// own fallback (thread: nearest ISO size to the old size[0] diameter;
+// threadedHole: its default).
+export function isoSizeName(param: unknown): string | null {
+  return typeof param === 'string' && ISO_COARSE[param] ? param : null
+}
+
+// ISO 76/261 internal-thread minor radius (the nut's crest): D1/2 =
+// (d - 1.0825p)/2, where 1.0825 = 2 * (5/8) * sqrt(3)/2. A threaded hole is cut
+// with a rod whose root is no smaller than this (plus clearance), because the
+// bolt's root is deeper than the nut's.
+export function internalMinorRadius(d: number, pitch: number): number {
+  return (d - 1.0825 * pitch) / 2
 }
 
 const SQRT3 = Math.sqrt(3)
@@ -43,7 +65,17 @@ const SQRT3 = Math.sqrt(3)
 //   root flat   p/4  at minor radius R3 = R - 5H/8    (u = +/-p/2)
 // where H = p*sqrt(3)/2 is the fundamental triangle height
 // (H/8 crest + H/4 root truncations of the ISO basic profile).
-export function profileRadius(u: number, d: number, pitch: number): number {
+//
+// minRadius (optional) clamps the profile from below: an internal thread's root
+// is shallower than the bolt's, so a hole cutter built from this profile is
+// raised to its ISO internal minor radius (see internalMinorRadius). Leaving it
+// out gives the plain external profile, unchanged.
+export function profileRadius(
+  u: number,
+  d: number,
+  pitch: number,
+  minRadius?: number,
+): number {
   const p = pitch
   // Wrap u into [-p/2, p/2), then take distance from the crest centre.
   const a = Math.abs((((u + p / 2) % p) + p) % p - p / 2)
@@ -52,9 +84,12 @@ export function profileRadius(u: number, d: number, pitch: number): number {
   const R3 = R - (5 * H) / 8
   const crestHalf = p / 16 // half of the p/8 crest flat
   const rootEdge = (3 * p) / 8 // flank ends here; p/4 root flat beyond
-  if (a <= crestHalf) return R
-  if (a <= rootEdge) return R - SQRT3 * (a - crestHalf)
-  return R3
+  let r: number
+  if (a <= crestHalf) r = R
+  else if (a <= rootEdge) r = R - SQRT3 * (a - crestHalf)
+  else r = R3
+  if (minRadius !== undefined && r < minRadius) return minRadius
+  return r
 }
 
 // Radius of the helical surface at polar angle theta and height z.
@@ -66,9 +101,10 @@ export function radiusAt(
   d: number,
   pitch: number,
   leftHand = false,
+  minRadius?: number,
 ): number {
   const phase = z - (leftHand ? -1 : 1) * ((pitch * theta) / (2 * Math.PI))
-  return profileRadius(phase, d, pitch)
+  return profileRadius(phase, d, pitch, minRadius)
 }
 
 export interface ThreadMesh {
@@ -84,6 +120,10 @@ export interface ThreadMesh {
 // profile features are resolved), capped at 3000 rows for very long/fine rods
 // (extreme cases alias the profile but stay watertight).
 //
+// opts.minRadius floors the profile radius (an internal-thread cutter wants the
+// ISO internal minor radius, not the bolt's deeper root); omitted = plain
+// external rod.
+//
 // Winding is outward (CCW seen from outside) and the seam is welded by index
 // wrap, so the surface is closed and orientable: Manifold.ofMesh accepts it
 // as-is. Vertex layout: [row j][col i] grid (j = 0..nZ, i = 0..nTheta-1),
@@ -92,9 +132,10 @@ export function buildThreadMesh(
   d: number,
   pitch: number,
   len: number,
-  opts: { leftHand?: boolean } = {},
+  opts: { leftHand?: boolean; minRadius?: number } = {},
 ): ThreadMesh {
   const leftHand = Boolean(opts.leftHand)
+  const minRadius = opts.minRadius
   const nTheta = 64
   const nZ = Math.max(24, Math.min(3000, Math.round((len / pitch) * 24)))
   const nVerts = nTheta * (nZ + 1) + 2
@@ -106,7 +147,7 @@ export function buildThreadMesh(
     const z = (len * j) / nZ
     for (let i = 0; i < nTheta; i++) {
       const theta = (2 * Math.PI * i) / nTheta
-      const r = radiusAt(theta, z, d, pitch, leftHand)
+      const r = radiusAt(theta, z, d, pitch, leftHand, minRadius)
       const k = (j * nTheta + i) * 3
       vp[k] = r * Math.cos(theta)
       vp[k + 1] = r * Math.sin(theta)

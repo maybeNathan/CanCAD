@@ -7,6 +7,7 @@ import { def as icosahedronDef } from '../src/geometry/shapes/icosahedron'
 import { def as screwDef } from '../src/geometry/shapes/screw'
 import { def as nutDef } from '../src/geometry/shapes/nut'
 import { def as springDef } from '../src/geometry/shapes/spring'
+import { ISO_COARSE } from '../src/geometry/threadProfile'
 
 let wasm: any
 
@@ -32,23 +33,32 @@ function checkBbox(m: any, size: [number, number, number]) {
 describe('shape library', () => {
   for (const def of SHAPE_LIST) {
     describe(def.kind, () => {
+      // thread builds its rod at the `size` param's ISO diameter and IGNORES
+      // W/D (fitToSize would squash the rod into the node box), so its exact
+      // bbox is the param's diameter in X/Y and size[2] in Z. Everything else
+      // is bbox == size.
+      const isThread = def.kind === 'thread'
+      const params: Record<string, any> = isThread ? { size: 'M8' } : {}
+      const bboxOf = (size: [number, number, number]): [number, number, number] =>
+        isThread ? [ISO_COARSE.M8.d, ISO_COARSE.M8.d, Math.max(1, size[2])] : size
+
       it(`default size ${def.defaultSize} has exact bbox, volume > 0, not empty`, () => {
-        const m = def.build(wasm, def.defaultSize, {})
+        const m = def.build(wasm, def.defaultSize, params)
         expect(m.isEmpty()).toBe(false)
-        checkBbox(m, def.defaultSize)
+        checkBbox(m, bboxOf(def.defaultSize))
         expect(m.volume()).toBeGreaterThan(0)
       })
 
       it('size [30,10,5] has exact bbox, volume > 0', () => {
-        const m = def.build(wasm, [30, 10, 5], {})
+        const m = def.build(wasm, [30, 10, 5], params)
         expect(m.isEmpty()).toBe(false)
-        checkBbox(m, [30, 10, 5])
+        checkBbox(m, bboxOf([30, 10, 5]))
         expect(m.volume()).toBeGreaterThan(0)
       })
 
       it('mirrorX keeps bbox', () => {
-        const m = def.build(wasm, def.defaultSize, { mirrorX: true })
-        checkBbox(m, def.defaultSize)
+        const m = def.build(wasm, def.defaultSize, { ...params, mirrorX: true })
+        checkBbox(m, bboxOf(def.defaultSize))
       })
     })
   }

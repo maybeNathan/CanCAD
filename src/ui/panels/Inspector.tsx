@@ -269,6 +269,7 @@ function ShapeInspector({
 
       {/* B-rep edge fillets */}
       <FilletsSection node={node} />
+      <PrintCheckSection node={node} />
 
       {/* Shell / hollow */}
       <ShellSection node={node} ids={[node.id]} />
@@ -933,6 +934,7 @@ function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number 
 
       {/* B-rep edge fillets (work on the group's combined boolean geometry) */}
       <FilletsSection node={node} />
+      <PrintCheckSection node={node} />
 
       {/* Shell / hollow */}
       <ShellSection node={node} ids={[node.id]} />
@@ -1255,6 +1257,71 @@ function ParamField({ spec, value, onChange }: {
         onBlur={commit}
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
       />
+    </div>
+  )
+}
+
+// ---------- Print check (overhang analysis) ----------
+type PrintCheckUiResult =
+  | { ok: true; stats: { flaggedPct: number; worstTiltDeg: number; flaggedTris: number }; thresholdDeg: number }
+  | { ok: false; reason: string }
+
+function PrintCheckSection({ node }: { node: ShapeNode | GroupNode }) {
+  const [threshold, setThreshold] = useState(45)
+  const [result, setResult] = useState<PrintCheckUiResult | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const run = useCallback(async () => {
+    setBusy(true)
+    try {
+      const r = await (window as any).__bf?.runPrintCheck?.(node.id, threshold)
+      setResult(r ?? { ok: false, reason: 'viewport not ready' })
+    } finally {
+      setBusy(false)
+    }
+  }, [node.id, threshold])
+
+  const clear = useCallback(() => {
+    (window as any).__bf?.clearPrintCheck?.()
+    setResult(null)
+  }, [])
+
+  return (
+    <div className="bf-section" data-bf="print-check">
+      <div className="bf-section-header">PRINT CHECK</div>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '2px 0', flexWrap: 'wrap' }}>
+        <select
+          value={threshold}
+          onChange={(e) => setThreshold(Number(e.target.value))}
+          aria-label="Overhang threshold"
+          style={{ fontSize: 11 }}
+        >
+          <option value={30}>30°</option>
+          <option value={45}>45°</option>
+          <option value={60}>60°</option>
+        </select>
+        <button className="bf-btn" onClick={run}>
+          {busy ? 'Checking…' : 'Check overhangs'}
+        </button>
+        {result && (
+          <button className="bf-btn" onClick={clear}>
+            Clear overlay
+          </button>
+        )}
+      </div>
+      {result?.ok && (
+        <div
+          data-bf="print-check-stats"
+          style={{ fontSize: 11, color: '#4a5568', padding: '2px 0' }}
+        >
+          {result.stats.flaggedPct > 0.05
+            ? `${result.stats.flaggedPct.toFixed(1)}% of down-facing area exceeds ${result.thresholdDeg}° · worst tilt ${result.stats.worstTiltDeg.toFixed(0)}° — needs supports`
+            : 'No overhangs beyond the threshold — printable as-is'}
+        </div>
+      )}
+      {result && result.ok === false && (
+        <div style={{ fontSize: 11, color: '#e5484d', padding: '2px 0' }}>{(result as { reason: string }).reason}</div>
+      )}
     </div>
   )
 }

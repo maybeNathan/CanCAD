@@ -1,5 +1,6 @@
 // Printability overhang-analysis tests (branch hermes/printability).
-// Pure math on triangle soup: positions + vertex normals, Z up, plate at z=0.
+// Pure math on triangle soup: positions + vertex normals, Z up. The build plate
+// is the lowest point of the part being checked (see the plateZ tests below).
 import { describe, it, expect } from 'vitest'
 import {
   analyzeOverhangs,
@@ -22,13 +23,18 @@ function soup(tris: { p: number[][]; n: number[] }[]) {
 }
 
 function unitBoxOnPlate() {
-  // 1x1x1 box, footprint on the plate (z in [0,1]). 12 triangles.
+  return boxSoup(0, 1)
+}
+
+// Axis-aligned box of side `s` with its bottom face at z = zBottom. 12 triangles.
+function boxSoup(zBottom: number, s: number) {
+  const t = zBottom + s
   const b = [
-    [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], // bottom ring (on plate)
-    [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1], // top ring
+    [0, 0, zBottom], [s, 0, zBottom], [s, s, zBottom], [0, s, zBottom], // bottom ring
+    [0, 0, t], [s, 0, t], [s, s, t], [0, s, t], // top ring
   ]
   const quads: { idx: [number, number, number, number]; n: number[] }[] = [
-    { idx: [0, 3, 2, 1], n: [0, 0, -1] }, // bottom, on plate
+    { idx: [0, 3, 2, 1], n: [0, 0, -1] }, // bottom
     { idx: [4, 5, 6, 7], n: [0, 0, 1] }, // top
     { idx: [0, 1, 5, 4], n: [0, -1, 0] },
     { idx: [1, 2, 6, 5], n: [1, 0, 0] },
@@ -149,5 +155,79 @@ describe('analyzeOverhangs', () => {
     const r = analyzeOverhangs(s.pos, s.nor, { thresholdDeg: 45 })
     expect(r.stats.worstTiltDeg).toBeCloseTo(20, 3)
     expect(r.stats.flaggedTris).toBe(0)
+  })
+})
+
+describe('analyzeOverhangs — build plate', () => {
+  it('10 mm cube raised to z = 25: its own bottom is the plate, nothing flagged at 45°', () => {
+    const { pos, nor } = boxSoup(25, 10)
+    const { flagged, stats } = analyzeOverhangs(pos, nor)
+    expect(stats.triCount).toBe(12)
+    // Bottom face (100 mm²) is the first layer, walls are vertical, top faces up.
+    expect(stats.flaggedTris).toBe(0)
+    expect(stats.flaggedArea).toBeCloseTo(0, 9)
+    expect(stats.downwardArea).toBeCloseTo(0, 9)
+    expect(stats.flaggedPct).toBe(0)
+    expect(stats.worstTiltDeg).toBeCloseTo(0, 9)
+    expect(flagged.reduce((a, b) => a + b, 0)).toBe(0)
+  })
+
+  it('the same cube on the workplane behaves identically (plate follows the part)', () => {
+    const up = boxSoup(25, 10)
+    const down = boxSoup(0, 10)
+    const raised = analyzeOverhangs(up.pos, up.nor).stats
+    const seated = analyzeOverhangs(down.pos, down.nor).stats
+    expect(raised.flaggedArea).toBeCloseTo(0, 9)
+    expect(seated.flaggedArea).toBeCloseTo(0, 9)
+    expect(raised.flaggedTris).toBe(seated.flaggedTris)
+    expect(raised.downwardArea).toBeCloseTo(seated.downwardArea, 9)
+  })
+
+  it('a part below the workplane is measured against its own lowest point', () => {
+    // 10 mm cube hanging under the workplane: z in [-10, 0].
+    const { pos, nor } = boxSoup(-10, 10)
+    const { stats } = analyzeOverhangs(pos, nor)
+    expect(stats.flaggedArea).toBeCloseTo(0, 9)
+    expect(stats.downwardArea).toBeCloseTo(0, 9)
+  })
+
+  it('an explicit plateZ wins, and a real ceiling above the plate still flags', () => {
+    const box = boxSoup(25, 10)
+    // Force the plate back to z = 0 (the old behaviour): the cube's bottom face
+    // at z = 25 is then a genuine 90° overhang.
+    const forced = analyzeOverhangs(box.pos, box.nor, { plateZ: 0 })
+    expect(forced.stats.flaggedArea).toBeCloseTo(100, 6)
+    expect(forced.stats.flaggedPct).toBeCloseTo(100, 6)
+    expect(forced.stats.worstTiltDeg).toBeCloseTo(90, 6)
+
+    // A ceiling floating above the raised cube is NOT on the plate.
+    const c = 35
+    const ceil = soup([
+      { p: [[0, 0, c], [10, 0, c], [10, 10, c]], n: [0, 0, -1] },
+      { p: [[0, 0, c], [10, 10, c], [0, 10, c]], n: [0, 0, -1] },
+    ])
+    const pos = new Float32Array(box.pos.length + ceil.pos.length)
+    pos.set(box.pos)
+    pos.set(ceil.pos, box.pos.length)
+    const nor = new Float32Array(box.nor.length + ceil.nor.length)
+    nor.set(box.nor)
+    nor.set(ceil.nor, box.nor.length)
+    const { flagged, stats } = analyzeOverhangs(pos, nor)
+    expect(stats.triCount).toBe(14)
+    expect(stats.downwardArea).toBeCloseTo(100, 6) // ceiling only; cube bottom is on the plate
+    expect(stats.flaggedArea).toBeCloseTo(100, 6)
+    expect(stats.flaggedTris).toBe(2)
+    expect(flagged.reduce((a, b) => a + b, 0)).toBe(2)
+  })
+
+  it('a soup lying in one plane has no plate to sit on (falls back to z = 0)', () => {
+    // Everything at z = 1: nothing extends above the lowest point, so z = 1 is
+    // not treated as a build plate and the ceiling is still reported.
+    const q = soup([
+      { p: [[0, 0, 1], [1, 0, 1], [1, 1, 1]], n: [0, 0, -1] },
+      { p: [[0, 0, 1], [1, 1, 1], [0, 1, 1]], n: [0, 0, -1] },
+    ])
+    const { stats } = analyzeOverhangs(q.pos, q.nor)
+    expect(stats.flaggedArea).toBeCloseTo(1, 6)
   })
 })

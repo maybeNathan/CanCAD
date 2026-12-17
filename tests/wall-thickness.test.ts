@@ -121,4 +121,18 @@ describe('analyzeWallThickness', () => {
     expect(stats.sampledTris).toBeLessThanOrEqual(4)
     expect(stats.sampledTris).toBeGreaterThan(0)
   })
+
+  it('defaults to a 6000-face sample, not the old 1500', () => {
+    // 600 stacked 30x30x1 plates = 7200 faces, every one of them a measurable
+    // 1 mm wall. Sampling is strided (stride = ceil(faces / sampleLimit)), so
+    // the 6000 default lands on 3600 samples where the old 1500 cap gave 1440.
+    const soups = []
+    for (let i = 0; i < 600; i++) soups.push(boxSoup([0, 0, i * 2], [30, 30, i * 2 + 1]))
+    const { positions, normals } = concat(...soups)
+    const { stats } = analyzeWallThickness(positions, normals, { minWallMm: 1.2 })
+    expect(stats.triCount).toBe(7200)
+    expect(stats.sampledTris).toBeGreaterThan(1500) // above the old default cap
+    expect(stats.sampledTris).toBeLessThanOrEqual(6000)
+    expect(stats.minThicknessMm).toBeCloseTo(1, 6)
+  })
 })

@@ -5,13 +5,20 @@
 // Inputs are NON-INDEXED triangle soups: Float32Array of xyz triples, length % 9 === 0.
 // Algorithm: sample points on each mesh (per triangle: 3 vertices + 3 edge midpoints +
 // centroid), measure exact point-to-triangle distances against the other mesh (pruned by
-// per-triangle AABBs), and run both directions. For flat-faced CAD solids the closest
-// feature pair (vertex-face, vertex-edge, or edge-edge with overlapping projections) is
-// always recovered by these samples. Closest pairs on curved surfaces are approximated to
-// sampling resolution — good enough for display, documented limitation.
+// per-triangle AABBs), run both directions, then finish with an exact edge-edge pass
+// (closest point between segment pairs, Ericson §5.1.9) so edge-interior closest pairs
+// are recovered exactly. Closest pairs in curved-surface interiors are still approximated
+// to sampling resolution — good enough for display, documented limitation.
 //
-// Perf guard: if samples(A) * tris(B) exceeds MAX_PAIR_OPS the sampled mesh is uniformly
-// subsampled so the inner loop stays bounded (accuracy drops on huge meshes, speed holds).
+// Perf guard: triangle soups are NEVER subsampled (dropping triangles of a small mesh
+// used to destroy the result when the other mesh was huge). Instead:
+// - the smaller mesh's samples are always swept against ALL triangles of the larger mesh
+//   (exact direction — recovers vertex/face features of the small mesh);
+// - the larger mesh's sample sweep against the smaller mesh's triangles is bounded by
+//   uniformly subsampling the larger mesh's SAMPLES (stride over the sample array) when
+//   samples(large) * tris(small) would exceed MAX_PAIR_OPS;
+// - the edge-edge pass runs only when edgesA * edgesB <= MAX_EDGE_PAIRS, and every
+//   candidate pair is pruned by its edge-AABB distance vs the current best.
 
 export interface SurfaceHit {
   dist: number
@@ -22,6 +29,7 @@ export interface SurfaceHit {
 }
 
 const MAX_PAIR_OPS = 2_000_000
+const MAX_EDGE_PAIRS = 4_000_000
 const SAMPLES_PER_TRI = 7 // 3 vertices + 3 edge midpoints + centroid
 
 function isSoup(a: Float32Array): boolean {
@@ -164,6 +172,157 @@ function pointAABBDistSq(
 }
 
 /**
+ * All edges of a soup as segment pairs: Float32Array of 6 floats per edge
+ * (ax,ay,az,bx,by,bz). 3 edges per triangle, no dedup (duplicate edges only
+ * repeat pruned work, they never change the result).
+ */
+function soupEdges(pos: Float32Array, tris: number): Float32Array {
+  const out = new Float32Array(tris * 18)
+  let o = 0
+  for (let t = 0; t < tris; t++) {
+    const b = t * 9
+    // edge a->b
+    out[o++] = pos[b]; out[o++] = pos[b + 1]; out[o++] = pos[b + 2]
+    out[o++] = pos[b + 3]; out[o++] = pos[b + 4]; out[o++] = pos[b + 5]
+    // edge b->c
+    out[o++] = pos[b + 3]; out[o++] = pos[b + 4]; out[o++] = pos[b + 5]
+    out[o++] = pos[b + 6]; out[o++] = pos[b + 7]; out[o++] = pos[b + 8]
+    // edge c->a
+    out[o++] = pos[b + 6]; out[o++] = pos[b + 7]; out[o++] = pos[b + 8]
+    out[o++] = pos[b]; out[o++] = pos[b + 1]; out[o++] = pos[b + 2]
+  }
+  return out
+}
+
+/** Per-edge AABBs of a segment-pair array: [minx,miny,minz,maxx,maxy,maxz] per edge. */
+function edgeAABBs(edges: Float32Array): Float32Array {
+  const n = edges.length / 6
+  const out = new Float32Array(n * 6)
+  for (let e = 0; e < n; e++) {
+    const b = e * 6, o = e * 6
+    out[o] = Math.min(edges[b], edges[b + 3])
+    out[o + 1] = Math.min(edges[b + 1], edges[b + 4])
+    out[o + 2] = Math.min(edges[b + 2], edges[b + 5])
+    out[o + 3] = Math.max(edges[b], edges[b + 3])
+    out[o + 4] = Math.max(edges[b + 1], edges[b + 4])
+    out[o + 5] = Math.max(edges[b + 2], edges[b + 5])
+  }
+  return out
+}
+
+/** Squared distance between two AABBs (0 if they overlap). */
+function aabbAABBDistSq(
+  minx: number, miny: number, minz: number,
+  maxx: number, maxy: number, maxz: number,
+  min2x: number, min2y: number, min2z: number,
+  max2x: number, max2y: number, max2z: number,
+): number {
+  const dx = minx > max2x ? minx - max2x : maxx < min2x ? min2x - maxx : 0
+  const dy = miny > max2y ? miny - max2y : maxy < min2y ? min2y - maxy : 0
+  const dz = minz > max2z ? minz - max2z : maxz < min2z ? min2z - maxz : 0
+  return dx * dx + dy * dy + dz * dz
+}
+
+/**
+ * Closest points between segment p1->q1 and segment p2->q2 (Ericson, Real-Time
+ * Collision Detection §5.1.9 ClosestPtSegmentSegment). Returns squared distance;
+ * writes the closest point on segment 1 into c1 and on segment 2 into c2.
+ */
+function segSegDistSq(
+  p1x: number, p1y: number, p1z: number, q1x: number, q1y: number, q1z: number,
+  p2x: number, p2y: number, p2z: number, q2x: number, q2y: number, q2z: number,
+  c1: Float64Array, c2: Float64Array,
+): number {
+  const EPS = 1e-12
+  const d1x = q1x - p1x, d1y = q1y - p1y, d1z = q1z - p1z
+  const d2x = q2x - p2x, d2y = q2y - p2y, d2z = q2z - p2z
+  const rx = p1x - p2x, ry = p1y - p2y, rz = p1z - p2z
+  const a = d1x * d1x + d1y * d1y + d1z * d1z
+  const e = d2x * d2x + d2y * d2y + d2z * d2z
+  const f = d2x * rx + d2y * ry + d2z * rz
+  let s: number, t: number
+  if (a <= EPS && e <= EPS) {
+    // Both segments degenerate to points.
+    s = 0; t = 0
+  } else if (a <= EPS) {
+    // Segment 1 is a point: closest point on segment 2 to it.
+    s = 0
+    t = f / e
+    if (t < 0) t = 0
+    else if (t > 1) t = 1
+  } else {
+    const c = d1x * rx + d1y * ry + d1z * rz
+    if (e <= EPS) {
+      // Segment 2 is a point.
+      t = 0
+      s = -c / a
+      if (s < 0) s = 0
+      else if (s > 1) s = 1
+    } else {
+      const b = d1x * d2x + d1y * d2y + d1z * d2z
+      const denom = a * e - b * b // >= 0 by Cauchy-Schwarz; ~0 when parallel
+      if (denom > 1e-24) {
+        s = (b * f - c * e) / denom
+        if (s < 0) s = 0
+        else if (s > 1) s = 1
+      } else {
+        s = 0
+      }
+      t = (b * s + f) / e
+      if (t < 0) {
+        t = 0
+        s = -c / a
+        if (s < 0) s = 0
+        else if (s > 1) s = 1
+      } else if (t > 1) {
+        t = 1
+        s = (b - c) / a
+        if (s < 0) s = 0
+        else if (s > 1) s = 1
+      }
+    }
+  }
+  c1[0] = p1x + s * d1x; c1[1] = p1y + s * d1y; c1[2] = p1z + s * d1z
+  c2[0] = p2x + t * d2x; c2[1] = p2y + t * d2y; c2[2] = p2z + t * d2z
+  const dx = c1[0] - c2[0], dy = c1[1] - c2[1], dz = c1[2] - c2[2]
+  return dx * dx + dy * dy + dz * dz
+}
+
+/**
+ * Exact edge-edge pass: min distance over all pairs (edges of A, edges of B), each
+ * pair pruned by its edge-AABB distance vs the current best. Updates `best`
+ * (d2 + pa on A + pb on B) in place when a closer pair is found.
+ */
+function edgeEdgeSweep(
+  edgesA: Float32Array, aabbsA: Float32Array, nA: number,
+  edgesB: Float32Array, aabbsB: Float32Array, nB: number,
+  best: { d2: number; pa: [number, number, number]; pb: [number, number, number] },
+): void {
+  const c1 = new Float64Array(3)
+  const c2 = new Float64Array(3)
+  for (let i = 0; i < nA; i++) {
+    const o = i * 6
+    for (let j = 0; j < nB; j++) {
+      const p = j * 6
+      if (aabbAABBDistSq(
+        aabbsA[o], aabbsA[o + 1], aabbsA[o + 2], aabbsA[o + 3], aabbsA[o + 4], aabbsA[o + 5],
+        aabbsB[p], aabbsB[p + 1], aabbsB[p + 2], aabbsB[p + 3], aabbsB[p + 4], aabbsB[p + 5],
+      ) >= best.d2) continue
+      const d2 = segSegDistSq(
+        edgesA[o], edgesA[o + 1], edgesA[o + 2], edgesA[o + 3], edgesA[o + 4], edgesA[o + 5],
+        edgesB[p], edgesB[p + 1], edgesB[p + 2], edgesB[p + 3], edgesB[p + 4], edgesB[p + 5],
+        c1, c2,
+      )
+      if (d2 < best.d2) {
+        best.d2 = d2
+        best.pa[0] = c1[0]; best.pa[1] = c1[1]; best.pa[2] = c1[2]
+        best.pb[0] = c2[0]; best.pb[1] = c2[1]; best.pb[2] = c2[2]
+      }
+    }
+  }
+}
+
+/**
  * One direction: min distance from any sampled point of `samples` to triangle soup `pos`
  * (with its AABBs). Writes the best hit into `best` (mutated). `best` fields:
  * d2 (squared), qx/qy/qz (point on samples), tx/tz... (point on target).
@@ -208,43 +367,82 @@ export function minSurfaceDistance(a: Float32Array, b: Float32Array): SurfaceHit
   const trisA = a.length / 9
   const trisB = b.length / 9
 
-  // Perf guard: subsample the larger side if the pair loop would explode.
-  let soupA = a, soupB = b, tA = trisA, tB = trisB
-  const samplesA = sampleSoup(soupA, tA)
-  if (samplesA.length * tB > MAX_PAIR_OPS) {
-    const keep = Math.max(1, Math.floor(MAX_PAIR_OPS / (SAMPLES_PER_TRI * 3 * tB)))
-    if (keep < tA) {
-      const stride = Math.ceil(tA / keep)
-      const pos = new Float32Array(keep * 9)
-      let k = 0
-      for (let t = 0; t < tA; t += stride) {
-        pos.set(a.subarray(t * 9, t * 9 + 9), k * 9)
-        k++
-      }
-      soupA = pos; tA = k
+  // Smaller/larger by triangle count. Triangles of BOTH meshes are always kept;
+  // the only subsampling allowed is a stride over the larger mesh's sample array.
+  const aIsSmall = trisA <= trisB
+  const smallPos = aIsSmall ? a : b
+  const smallTris = aIsSmall ? trisA : trisB
+  const largePos = aIsSmall ? b : a
+  const largeTris = aIsSmall ? trisB : trisA
+
+  const samplesSmall = sampleSoup(smallPos, smallTris)
+  const aabbsSmall = triAABBs(smallPos, smallTris)
+  const samplesLarge = sampleSoup(largePos, largeTris)
+  const aabbsLarge = triAABBs(largePos, largeTris)
+
+  const INF = Number.MAX_VALUE
+  // Sweep 1 (exact): every sample of the small mesh against every triangle of the
+  // large mesh, pruned by per-triangle AABBs. Never subsampled — this is what keeps
+  // a small mesh's vertices/faces exact against a huge one.
+  const bestS = { d2: INF, sx: 0, sy: 0, sz: 0, tx: 0, ty: 0, tz: 0 }
+  sweep(samplesSmall, largePos, aabbsLarge, largeTris, bestS)
+
+  // Sweep 2: the larger mesh's samples against the smaller mesh's triangles. Bounded
+  // by uniformly subsampling the larger mesh's SAMPLES (never its triangles).
+  let sweep2 = samplesLarge
+  if (samplesLarge.length * smallTris > MAX_PAIR_OPS) {
+    const totalSamples = samplesLarge.length / 3
+    const keep = Math.max(1, Math.floor(MAX_PAIR_OPS / (3 * smallTris)))
+    const stride = Math.max(1, Math.ceil(totalSamples / keep))
+    const count = Math.ceil(totalSamples / stride)
+    const sub = new Float32Array(count * 3)
+    let k = 0
+    for (let s = 0; s < samplesLarge.length; s += stride * 3) {
+      sub[k * 3] = samplesLarge[s]
+      sub[k * 3 + 1] = samplesLarge[s + 1]
+      sub[k * 3 + 2] = samplesLarge[s + 2]
+      k++
+    }
+    sweep2 = sub
+  }
+  const bestL = { d2: INF, sx: 0, sy: 0, sz: 0, tx: 0, ty: 0, tz: 0 }
+  sweep(sweep2, smallPos, aabbsSmall, smallTris, bestL)
+
+  // Normalize to pa on A / pb on B and pick the better sweep.
+  let d2: number, pa: [number, number, number], pb: [number, number, number]
+  const bestSOnA = aIsSmall // sweep 1's sample side is A iff A is the small mesh
+  if (bestL.d2 <= bestS.d2) {
+    d2 = bestL.d2
+    // bestL: sx.. on the large mesh, tx.. on the small mesh.
+    if (bestSOnA) {
+      pa = [bestL.tx, bestL.ty, bestL.tz]
+      pb = [bestL.sx, bestL.sy, bestL.sz]
+    } else {
+      pa = [bestL.sx, bestL.sy, bestL.sz]
+      pb = [bestL.tx, bestL.ty, bestL.tz]
+    }
+  } else {
+    d2 = bestS.d2
+    if (bestSOnA) {
+      pa = [bestS.sx, bestS.sy, bestS.sz]
+      pb = [bestS.tx, bestS.ty, bestS.tz]
+    } else {
+      pa = [bestS.tx, bestS.ty, bestS.tz]
+      pb = [bestS.sx, bestS.sy, bestS.sz]
     }
   }
 
-  const aabbsB = triAABBs(soupB, tB)
-  const aabbsA = triAABBs(soupA, tA)
-  const samplesB = sampleSoup(soupB, tB)
-
-  const INF = Number.MAX_VALUE
-  const bestAB = { d2: INF, sx: 0, sy: 0, sz: 0, tx: 0, ty: 0, tz: 0 }
-  sweep(samplesA, soupB, aabbsB, tB, bestAB)
-  const bestBA = { d2: INF, sx: 0, sy: 0, sz: 0, tx: 0, ty: 0, tz: 0 }
-  sweep(samplesB, soupA, aabbsA, tA, bestBA)
-
-  // Normalize: pa always on A, pb always on B.
-  let d2: number, pa: [number, number, number], pb: [number, number, number]
-  if (bestBA.d2 <= bestAB.d2) {
-    d2 = bestBA.d2
-    pa = [bestBA.tx, bestBA.ty, bestBA.tz] // closest point on A
-    pb = [bestBA.sx, bestBA.sy, bestBA.sz] // closest point on B
-  } else {
-    d2 = bestAB.d2
-    pa = [bestAB.sx, bestAB.sy, bestAB.sz]
-    pb = [bestAB.tx, bestAB.ty, bestAB.tz]
+  // Exact edge-edge pass: recovers closest pairs in edge interiors (skipped when
+  // both meshes are huge — the sampled result stands in that case). The best object
+  // shares the pa/pb arrays, so point improvements land in pa/pb directly.
+  const edgesA = trisA * 3
+  const edgesB = trisB * 3
+  if (edgesA * edgesB <= MAX_EDGE_PAIRS) {
+    const segA = soupEdges(a, trisA)
+    const segB = soupEdges(b, trisB)
+    const best = { d2, pa, pb }
+    edgeEdgeSweep(segA, edgeAABBs(segA), edgesA, segB, edgeAABBs(segB), edgesB, best)
+    d2 = best.d2
   }
   return { dist: Math.sqrt(d2), pa, pb }
 }

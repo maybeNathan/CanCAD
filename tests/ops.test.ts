@@ -211,7 +211,9 @@ describe('duplicateNodes', () => {
     expect((gCopy as GroupNode).children).toEqual([cCopyId])
     const cCopy = d.nodes[cCopyId]
     expect(cCopy.parentId).toBe(gCopyId)
-    expect(cCopy.transform.position).toEqual([11, 2, 3]) // offset added
+    // Children are positioned RELATIVE to the group, and the group copy already
+    // carries the offset — child positions stay unchanged (world single-shift).
+    expect(cCopy.transform.position).toEqual([1, 2, 3])
     expect(gCopy.transform.position).toEqual([15, 5, 0])
     // original untouched
     expect(doc.nodes['g'].children).toEqual(['c1'])

@@ -279,6 +279,10 @@ export function deleteNodes(doc: Doc, ids: string[]): Doc {
 // fresh ids). Copies are appended at the END of the same parent's order with
 // `offset` added to position. Returns the original ids mapped to new ids.
 // Identity-preserving: only duplicated nodes + their parents get new objects.
+// `offset` shifts the subtree ONCE in world space: it is applied only to the
+// top-level duplicated node(s), never to group children — children are
+// positioned relative to their group, and the group copy already carries the
+// offset (adding it to children too would double-shift them in world space).
 export function duplicateNodes(
   doc: Doc,
   ids: string[],
@@ -305,7 +309,7 @@ export function duplicateNodes(
 
   const d = shallowCopy(doc, touched)
   const map: Record<string, string> = {}
-  const copyNode = (id: string, parentNewId: string | null): string => {
+  const copyNode = (id: string, parentNewId: string | null, applyOffset: boolean): string => {
     const src = d.nodes[id]
     if (!src) throw new Error(`duplicateNodes: missing node ${id}`)
     const freshId = newId('n')
@@ -313,14 +317,17 @@ export function duplicateNodes(
     const copy = structuredClone(src) as DocNode
     copy.id = freshId
     copy.parentId = parentNewId
-    copy.transform.position = roundVec([
-      copy.transform.position[0] + offset[0],
-      copy.transform.position[1] + offset[1],
-      copy.transform.position[2] + offset[2],
-    ])
+    if (applyOffset) {
+      copy.transform.position = roundVec([
+        copy.transform.position[0] + offset[0],
+        copy.transform.position[1] + offset[1],
+        copy.transform.position[2] + offset[2],
+      ])
+    }
     d.nodes[freshId] = copy
     if (copy.type === 'group') {
-      copy.children = (src as GroupNode).children.map((cid) => copyNode(cid, freshId))
+      // Children keep their relative positions: the group copy already got the offset.
+      copy.children = (src as GroupNode).children.map((cid) => copyNode(cid, freshId, false))
     }
     return freshId
   }
@@ -328,10 +335,10 @@ export function duplicateNodes(
   for (const id of ids) {
     const src = d.nodes[id]
     if (!src) continue
-    if (src.parentId === null) d.rootOrder.push(copyNode(id, null))
+    if (src.parentId === null) d.rootOrder.push(copyNode(id, null, true))
     else {
       const parent = d.nodes[src.parentId]
-      if (parent && parent.type === 'group') parent.children.push(copyNode(id, parent.id))
+      if (parent && parent.type === 'group') parent.children.push(copyNode(id, parent.id, true))
     }
   }
   return { doc: d, ids: map }

@@ -42,23 +42,29 @@ describe('localSnapPoints', () => {
   it('box: 8 corners + 12 edge midpoints + 6 face centers = 26', () => {
     const pts = localSnapPoints(shape())
     expect(pts).toHaveLength(26)
-    // corners exactly at ±size/2
+    // NOTE: the old expectations here ([10,5,2], [0,0,2], [-10,0,0], …) used
+    // z = ±h/2 around a centered origin — WRONG. The local origin is the
+    // footprint center at the BOTTOM: x/y at ±size/2, z from 0 to h.
+    // corners at ±size/2 in x/y, z = 0 (bottom) and z = h (top)
+    expect(pts).toContainEqual([10, 5, 4])
+    expect(pts).toContainEqual([-10, -5, 0])
+    // edge midpoint: vertical edge at mid-height
     expect(pts).toContainEqual([10, 5, 2])
-    expect(pts).toContainEqual([-10, -5, -2])
-    // edge midpoint
-    expect(pts).toContainEqual([10, 5, 0])
+    // face centers: bottom [0,0,0], top [0,0,h], sides at z = h/2
+    expect(pts).toContainEqual([0, 0, 0])
+    expect(pts).toContainEqual([0, 0, 4])
+    expect(pts).toContainEqual([-10, 0, 2])
     expect(pts).toContainEqual([0, -5, 2])
-    // face center
-    expect(pts).toContainEqual([0, 0, 2])
-    expect(pts).toContainEqual([-10, 0, 0])
   })
 
-  it('round kinds: center + axis ends only', () => {
+  it('round kinds: bottom center + top center + middle only', () => {
+    // NOTE: the old expectation ([0,0,0], [0,0,5], [0,0,-5]) assumed a
+    // centered origin (z = ±h/2) — WRONG. Base is at z = 0, top at z = h.
     const pts = localSnapPoints(shape({ kind: 'cylinder', size: [6, 6, 10] }))
     expect(pts).toEqual([
       [0, 0, 0],
+      [0, 0, 10],
       [0, 0, 5],
-      [0, 0, -5],
     ])
     for (const kind of ['cone', 'sphere', 'torus', 'tube', 'nut', 'screw'] as const) {
       expect(localSnapPoints(shape({ kind }))).toHaveLength(3)
@@ -93,15 +99,31 @@ describe('worldSnapPoints', () => {
   it('translates by position', () => {
     const pts = worldSnapPoints(shape({ transform: { position: [100, -20, 5], rotation: [0, 0, 0] } }))
     expect(pts.every((p) => p.nodeId === 'n1')).toBe(true)
-    expect(pts.map((p) => p.point)).toContainEqual([110, -25, 7]) // corner 10,5,2 + pos
+    // top corner (10,5,h=4) + pos — old expectation [110,-25,7] assumed the
+    // centered origin (corner z = ±h/2), which was wrong
+    expect(pts.map((p) => p.point)).toContainEqual([110, -25, 9])
   })
 
   it('rotates around the node origin before translating', () => {
-    // 90° about Z: local corner (10,5,2) -> (-5,10,2) (allow float noise from cos(90°))
+    // 90° about Z: local top corner (10,5,4) -> (-5,10,4) (allow float noise
+    // from cos(90°)). Old expectation used the corner (10,5,±h/2) of the
+    // centered-origin convention, which was wrong.
     const pts = worldSnapPoints(shape({ transform: { position: [0, 0, 0], rotation: [0, 0, 90] } }))
     const near = pts.find((p) =>
-      Math.abs(p.point[0] + 5) < 1e-6 && Math.abs(p.point[1] - 10) < 1e-6 && Math.abs(p.point[2] - 2) < 1e-6)
+      Math.abs(p.point[0] + 5) < 1e-6 && Math.abs(p.point[1] - 10) < 1e-6 && Math.abs(p.point[2] - 4) < 1e-6)
     expect(near).toBeDefined()
+  })
+
+  it('box at position: top corner + bottom center, nothing below the base', () => {
+    // 10x20x30 box at [100,0,0]: top corner (5,10,30)+pos and bottom center
+    // (0,0,0)+pos; with the bottom-origin convention no point may have z < 0.
+    const pts = worldSnapPoints(
+      shape({ size: [10, 20, 30], transform: { position: [100, 0, 0], rotation: [0, 0, 0] } }),
+    )
+    const points = pts.map((p) => p.point)
+    expect(points).toContainEqual([105, 10, 30]) // top corner
+    expect(points).toContainEqual([100, 0, 0]) // bottom center
+    expect(points.every((p) => p[2] >= 0)).toBe(true)
   })
 })
 
@@ -154,5 +176,16 @@ describe('findSnapTarget', () => {
     const proj = (p: Vec3) => (p[0] > 0 ? { x: p[0] * 10, y: p[1] * 10 } : null)
     const t = findSnapTarget(cands, proj, { x: -2, y: 0 }, 50)
     expect(t?.nodeId).not.toBe('x')
+  })
+})
+describe('localSnapPoints box set (edge midpoints are not corners)', () => {
+  it('has 26 distinct points with true edge midpoints', () => {
+    const pts = localSnapPoints(shape({ size: [10, 20, 30] }))
+    const keys = new Set(pts.map((p) => p.join(',')))
+    expect(pts.length).toBe(26)
+    expect(keys.size).toBe(26)
+    for (const m of [[5, 0, 0], [0, -10, 0], [-5, 0, 30], [0, 10, 30], [5, 10, 15], [-5, -10, 15]]) {
+      expect(keys.has(m.join(','))).toBe(true)
+    }
   })
 })

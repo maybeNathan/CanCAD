@@ -178,3 +178,14 @@ describe('findSnapTarget', () => {
     expect(t?.nodeId).not.toBe('x')
   })
 })
+describe('localSnapPoints box set (edge midpoints are not corners)', () => {
+  it('has 26 distinct points with true edge midpoints', () => {
+    const pts = localSnapPoints(shape({ size: [10, 20, 30] }))
+    const keys = new Set(pts.map((p) => p.join(',')))
+    expect(pts.length).toBe(26)
+    expect(keys.size).toBe(26)
+    for (const m of [[5, 0, 0], [0, -10, 0], [-5, 0, 30], [0, 10, 30], [5, 10, 15], [-5, -10, 15]]) {
+      expect(keys.has(m.join(','))).toBe(true)
+    }
+  })
+})

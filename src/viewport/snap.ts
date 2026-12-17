@@ -48,9 +48,11 @@ export function localSnapPoints(node: ShapeNode): Vec3[] {
     for (const sy of [-hy, hy])
       for (const sz of [0, h]) pts.push([sx, sy, sz])
   // 12 edge midpoints: bottom ring z=0, top ring z=h, vertical edges z=h/2
-  for (const a of [-1, 1])
-    for (const b of [-1, 1])
-      pts.push([a * hx, b * hy, 0], [a * hx, b * hy, h], [a * hx, b * hy, h / 2])
+  for (const a of [-1, 1]) {
+    pts.push([a * hx, 0, 0], [0, a * hy, 0]) // bottom ring
+    pts.push([a * hx, 0, h], [0, a * hy, h]) // top ring
+    for (const b of [-1, 1]) pts.push([a * hx, b * hy, h / 2]) // vertical edges
+  }
   // 6 face centers: bottom, top, and the four sides at mid-height
   pts.push([0, 0, 0], [0, 0, h], [hx, 0, h / 2], [-hx, 0, h / 2], [0, hy, h / 2], [0, -hy, h / 2])
   return pts

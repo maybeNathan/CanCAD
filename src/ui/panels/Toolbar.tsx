@@ -9,6 +9,8 @@ import { serializeDoc, parseDoc, importMeshAsShape, findSideBySidePosition, mesh
 import { exportDoc, exportPartsZip } from '../../io/exportDoc'
 import { parseSTL } from '../../io/stl'
 import { brepStepImport } from '../../brep/client'
+import { snapshotVersion } from '../../io/versionHistory'
+import { getCurrentDesignId } from '../../io/designId'
 import { parseOBJ } from '../../io/obj'
 import { parse3MF } from '../../io/threemf'
 import { importSVGAsShape } from '../../io/svg'
@@ -198,6 +200,20 @@ export default function Toolbar() {
       addToast(e instanceof Error ? e.message : 'Failed to open example', 'error')
     }
   }, [loadDoc, addToast])
+
+  // Named snapshot of the design as it is right now (version history; list /
+  // restore / delete live on the My designs dashboard under "Versions").
+  const handleSaveVersion = useCallback(async () => {
+    setOpenOpen(false)
+    const name = window.prompt('Name this version', '')
+    if (name === null) return
+    try {
+      const meta = await snapshotVersion(getCurrentDesignId(), doc, name)
+      addToast(`Saved version "${meta.name}"`, 'info')
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : 'Failed to save version', 'error')
+    }
+  }, [doc, addToast])
 
   const handleSave = useCallback(() => {
     try {
@@ -601,6 +617,9 @@ export default function Toolbar() {
               <button className="bf-btn" style={{ width: '100%', borderRadius: 0, justifyContent: 'flex-start', padding: '6px 12px', border: 'none' }} onClick={handleOpenFile}>
                 Open file…
               </button>
+              <button className="bf-btn" data-bf="save-version" style={{ width: '100%', borderRadius: 0, justifyContent: 'flex-start', padding: '6px 12px', border: 'none' }} onClick={handleSaveVersion} title="Save a named snapshot of this design (restore it from My designs → Versions)">
+                Save version…
+              </button>
               {examples && examples.length > 0 && (
                 <>
                   <div style={{ borderTop: '1px solid #eef1f5', margin: '4px 0' }} />
@@ -619,7 +638,7 @@ export default function Toolbar() {
         </div>
 
         {btn({ onClick: handleSave, title: 'Save design', label: 'Save', icon: ICONS.save })}
-        {btn({ onClick: openImport, title: 'Import STL / OBJ / 3MF / SVG', label: 'Import', icon: ICONS.open })}
+        {btn({ onClick: openImport, title: 'Import STL / OBJ / 3MF / SVG / STEP', label: 'Import', icon: ICONS.open })}
         {/* Persistent hidden input: scriptable via page.setInputFiles (multi-file) */}
         <input
           ref={importInputRef}

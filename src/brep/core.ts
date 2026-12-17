@@ -591,3 +591,50 @@ export async function exportStep(recipes: Recipe[]): Promise<Uint8Array> {
   const buf = await blob.arrayBuffer()
   return new Uint8Array(buf)
 }
+
+// ---------- STEP import ----------
+
+/**
+ * Import STEP file bytes as a tessellated mesh. Uses replicad's
+ * importSTEP (STEPControl_Reader) then the same meshShape tessellation
+ * and buffer-owning copy as buildMesh. Throws if the file cannot be read.
+ * Caller owns the returned buffers.
+ */
+export async function importStep(
+  data: Uint8Array,
+  tolerance = 0.05,
+  angularTolerance = 0.2,
+): Promise<{ positions: Float32Array; indices: Uint32Array }> {
+  // replicad wants a Blob; wrap the bytes (Blob exists in browsers and node 18+).
+  const blob = new Blob([data as unknown as BlobPart], { type: 'application/STEP' })
+  const shape: any = await R.importSTEP(blob as unknown as Blob)
+  const meshShape = shape.meshShape({ tolerance, angularTolerance })
+  const md = meshShape.mesh()
+  const vertices = Float32Array.from(md.vertices ?? [])
+  const triangles = Array.from(md.triangles ?? []) as number[]
+  try { meshShape.delete() } catch { /* already freed */ }
+  shape.delete()
+
+  const vertMap = new Map<string, number>()
+  const positions: number[] = []
+  const indices: number[] = []
+  for (let t = 0; t < triangles.length; t += 3) {
+    for (const vi of [triangles[t], triangles[t + 1], triangles[t + 2]]) {
+      const x = vertices[vi * 3]
+      const y = vertices[vi * 3 + 1]
+      const z = vertices[vi * 3 + 2]
+      const key = `${x},${y},${z}`
+      let out = vertMap.get(key)
+      if (out === undefined) {
+        out = positions.length / 3
+        positions.push(x, y, z)
+        vertMap.set(key, out)
+      }
+      indices.push(out)
+    }
+  }
+  if (positions.length === 0) {
+    throw new Error('STEP file contained no tessellatable geometry')
+  }
+  return { positions: new Float32Array(positions), indices: new Uint32Array(indices) }
+}

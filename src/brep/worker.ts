@@ -16,6 +16,7 @@ import {
   buildMesh,
   listEdges,
   exportStep,
+  importStep,
 } from './core'
 
 import type {
@@ -66,6 +67,16 @@ async function replyStep(id: string, recipes: Recipe[]): Promise<WorkerReply> {
   }
 }
 
+async function replyStepImport(id: string, data: Uint8Array): Promise<WorkerReply> {
+  const t0 = performance.now()
+  try {
+    const mesh = await importStep(data)
+    return { id, ok: true, mesh, ms: performance.now() - t0 }
+  } catch (err: any) {
+    return { id, ok: false, error: String(err?.message ?? err), ms: 0 }
+  }
+}
+
 // ---------- Message handling ----------
 
 self.onmessage = (ev: MessageEvent) => {
@@ -87,6 +98,16 @@ self.onmessage = (ev: MessageEvent) => {
   if (msg.op === 'step') {
     replyStep(msg.id, msg.recipes).then(reply => {
       self.postMessage(reply)
+    })
+    return
+  }
+  if (msg.op === 'step-import') {
+    replyStepImport(msg.id, msg.data).then(reply => {
+      const transfers: ArrayBuffer[] = []
+      if (reply.ok && (reply as any).mesh) {
+        transfers.push((reply as any).mesh.positions.buffer, (reply as any).mesh.indices.buffer)
+      }
+      self.postMessage(reply, transfers)
     })
     return
   }

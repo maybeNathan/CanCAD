@@ -25,6 +25,60 @@ function boxSoup(x0: number, y0: number, z0: number, x1: number, y1: number, z1:
   return new Float32Array(pos)
 }
 
+/**
+ * Build a 12-triangle box soup from bounds, rotate every vertex about the X or Y axis
+ * by angleDeg (right-handed), then translate. Used for bars whose closest features end
+ * up in edge interiors.
+ */
+function transformedBoxSoup(
+  bounds: [number, number, number, number, number, number],
+  axis: 'x' | 'y',
+  angleDeg: number,
+  translate: [number, number, number],
+): Float32Array {
+  const soup = boxSoup(...bounds)
+  const th = (angleDeg * Math.PI) / 180
+  const c = Math.cos(th)
+  const s = Math.sin(th)
+  for (let v = 0; v < soup.length; v += 3) {
+    let x = soup[v], y = soup[v + 1], z = soup[v + 2]
+    if (axis === 'x') {
+      const ny = y * c - z * s
+      z = y * s + z * c
+      y = ny
+    } else {
+      const nx = x * c + z * s
+      z = -x * s + z * c
+      x = nx
+    }
+    soup[v] = x + translate[0]
+    soup[v + 1] = y + translate[1]
+    soup[v + 2] = z + translate[2]
+  }
+  return soup
+}
+
+/** Flat plane at height z: n x n cells of size s (2 triangles per cell). */
+function gridPlaneSoup(n: number, s: number, z: number): Float32Array {
+  const pos = new Float32Array(n * n * 2 * 9)
+  const half = (n * s) / 2
+  let o = 0
+  const put = (x: number, y: number) => {
+    pos[o++] = x
+    pos[o++] = y
+    pos[o++] = z
+  }
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      const x0 = -half + i * s, y0 = -half + j * s
+      const x1 = x0 + s, y1 = y0 + s
+      put(x0, y0); put(x1, y0); put(x1, y1)
+      put(x0, y0); put(x1, y1); put(x0, y1)
+    }
+  }
+  return pos
+}
+
 describe('minSurfaceDistance', () => {
   it('rejects invalid inputs', () => {
     expect(minSurfaceDistance(new Float32Array(0), new Float32Array(9))).toBeNull()
@@ -106,6 +160,53 @@ describe('minSurfaceDistance', () => {
     expect(Date.now() - t0).toBeLessThan(2000)
     expect(hit.dist).toBeLessThan(0.001)
   })
+
+  it('measures true edge-to-edge between crossed bars (edge interiors, not samples)', () => {
+    // Bar A: box x∈[-20,30], y∈[-2,2], z∈[-2,2], rotated 45° about X, then lifted so
+    // its LOWEST edge (the ridge between its two bottom faces) is the line y=0, z=10,
+    // x from -20 to 30. Bar B: box x∈[-2,2], y∈[-25,15], z∈[-2,2], rotated 45° about Y,
+    // then lowered so its HIGHEST edge is the line x=0, z=2, y from -25 to 15.
+    // The ridges cross above/below each other at (0,0): closest points (0,0,10) on A and
+    // (0,0,2) on B — interior of both edges, so no vertex/midpoint/centroid sample hits
+    // them (vertex sampling alone returns > 8 here). Only the exact edge-edge pass gets 8.
+    const SQ2 = 2 * Math.SQRT2 // 2√2 ≈ 2.8284 — half-diagonal of the ±2 cross-section
+    const barA = transformedBoxSoup([-20, -2, -2, 30, 2, 2], 'x', 45, [0, 0, 10 + SQ2])
+    const barB = transformedBoxSoup([-2, -25, -2, 2, 15, 2], 'y', 45, [0, 0, 2 - SQ2])
+    const hit = minSurfaceDistance(barA, barB)!
+    expect(hit.dist).toBeCloseTo(8, 4) // soups are Float32; brief allows 1e-4
+    expect(hit.pa[0]).toBeCloseTo(0, 4)
+    expect(hit.pa[1]).toBeCloseTo(0, 4)
+    expect(hit.pa[2]).toBeCloseTo(10, 4)
+    expect(hit.pb[0]).toBeCloseTo(0, 4)
+    expect(hit.pb[1]).toBeCloseTo(0, 4)
+    expect(hit.pb[2]).toBeCloseTo(2, 4)
+  })
+
+  it('keeps a small box exact against a 180k-triangle mesh (perf guard must not drop triangles)', () => {
+    // 12-triangle box 5 mm above a 300x300-cell plane (180,000 triangles). The old
+    // perf guard subsampled the SMALL mesh down to ~1 triangle here and returned
+    // garbage; the distance must come out 5 within 1e-3, fast.
+    const box = boxSoup(0, 0, 0, 10, 10, 2)
+    const plane = gridPlaneSoup(300, 1, -5)
+    expect(plane.length / 9).toBe(180000)
+    const t0 = Date.now()
+    const hit = minSurfaceDistance(box, plane)!
+    const elapsed = Date.now() - t0
+    expect(hit.dist).toBeGreaterThan(5 - 1e-3)
+    expect(hit.dist).toBeLessThan(5 + 1e-3)
+    expect(elapsed).toBeLessThan(2000)
+  }, 10_000)
+
+  it('perf guard keeps the small mesh exact whichever face is closest (plane above)', () => {
+    // Same setup, plane 5 mm ABOVE the box: the closest feature is now a TOP-face
+    // triangle. The old guard reduced the box to its first triangle (a bottom-face
+    // one) and returned ~7; the small mesh's triangles must never be dropped.
+    const box = boxSoup(0, 0, 0, 10, 10, 2)
+    const plane = gridPlaneSoup(300, 1, 7)
+    const hit = minSurfaceDistance(box, plane)!
+    expect(hit.dist).toBeGreaterThan(5 - 1e-3)
+    expect(hit.dist).toBeLessThan(5 + 1e-3)
+  }, 10_000)
 })
 
 describe('soupFromManifoldMesh', () => {
@@ -132,4 +233,24 @@ describe('soupFromManifoldMesh', () => {
     expect(soupFromManifoldMesh({ numVert: 0, numProp: 3, vertProperties: [] })).toBeNull()
     expect(soupFromManifoldMesh({ numVert: 3, numProp: 2, vertProperties: [0, 0] })).toBeNull()
   })
+})
+describe('minSurfaceDistance stays bounded for two big meshes', () => {
+  it('two ~40k-triangle grids 3 mm apart finish quickly with a sane answer', () => {
+    const grid = (n: number, z: number): Float32Array => {
+      const out = new Float32Array(n * n * 2 * 9)
+      let o = 0
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+        const x0 = i, y0 = j, x1 = i + 1, y1 = j + 1
+        out.set([x0, y0, z, x1, y0, z, x1, y1, z, x0, y0, z, x1, y1, z, x0, y1, z], o)
+        o += 18
+      }
+      return out
+    }
+    const t0 = performance.now()
+    const hit = minSurfaceDistance(grid(140, 0), grid(140, 3))
+    const ms = performance.now() - t0
+    expect(hit).not.toBeNull()
+    expect(hit!.dist).toBeCloseTo(3, 6)
+    expect(ms).toBeLessThan(3000)
+  }, 20000)
 })

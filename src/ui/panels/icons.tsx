@@ -248,6 +248,14 @@ const MODELS: Partial<Record<ShapeKind, () => Face[]>> = {
     ...prism(circle(6, 0.85, Math.PI / 6), 1.6, 2.05),
   ],
   spring: () => helixTube(5, 0.8, 0.16, 0.16, 1.9, 140, 10),
+  thread: () => [
+    ...revolve([[0.38, 0], [0.38, 1.9]], 24, true, true),
+    ...helixTube(5, 0.4, 0.07, 0.12, 1.85, 140, 8),
+  ],
+  threadedHole: () => [
+    ...prism(square, 0, 0.9, [hole(24, 0.5)]),
+    ...helixTube(5, 0.5, 0.05, 0.05, 0.85, 90, 3),
+  ],
   sketch: () => prism(square, 0, 0.15), // thin flat slab: reads as a drawn plate, unlike the tall box
 }
 

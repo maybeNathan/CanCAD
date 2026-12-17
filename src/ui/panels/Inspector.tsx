@@ -78,26 +78,18 @@ export default function Inspector() {
     if (!node) return null
 
     if (node.type === 'group') {
-      return (
-        <>
-          <GroupInspector node={node as GroupNode} gridStep={gridStep} />
-          <PatternSection ids={[id]} />
-        </>
-      )
+      return <GroupInspector node={node as GroupNode} gridStep={gridStep} />
     }
 
     return (
-      <>
-        <ShapeInspector
-          node={node as ShapeNode}
-          gridStep={gridStep}
-          solidMode={solidMode}
-          onSolidModeChange={setSolidMode}
-          showPalette={showPalette}
-          onShowPaletteChange={setShowPalette}
-        />
-        <PatternSection ids={[id]} />
-      </>
+      <ShapeInspector
+        node={node as ShapeNode}
+        gridStep={gridStep}
+        solidMode={solidMode}
+        onSolidModeChange={setSolidMode}
+        showPalette={showPalette}
+        onShowPaletteChange={setShowPalette}
+      />
     )
   }
 
@@ -309,6 +301,7 @@ function ShapeInspector({
           ))}
         </div>
       )}
+      <PatternSection ids={[node.id]} />
     </div>
   )
 }
@@ -966,6 +959,7 @@ function GroupInspector({ node, gridStep }: { node: GroupNode; gridStep: number 
           Ungroup ({node.children.length} children)
         </button>
       </div>
+      <PatternSection ids={[node.id]} />
     </div>
   )
 }

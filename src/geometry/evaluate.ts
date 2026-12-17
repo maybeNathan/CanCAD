@@ -6,7 +6,7 @@ import * as THREE from 'three'
 import { getWasm } from './kernel'
 export { getWasm }
 import { SHAPES } from './shapes'
-import { sketchPrimsToManifold } from './sketch'
+import { sketchPrimsToManifoldSized } from './sketch'
 import { getBrepApi, requestBrepMesh } from './brepRouting'
 import { shellLocal, blendLocal } from './shellRouting'
 import { useShellStore } from './shellStore'
@@ -159,11 +159,14 @@ function buildLocalSolid(node: DocNode, doc: Doc, wasm: any): any {
   }
 
   if (node.type === 'shape') {
-    // Sketch node: extrude the stored 2D profiles (even-odd holes) in the local
-    // workplane frame; the node transform places it in world space like any shape.
+    // Sketch node: extrude the stored 2D profiles (even-odd holes) in the node's
+    // local frame, filling `size` — H is the extrusion height, W/D stretch the
+    // footprint about the profile bbox center — then the node transform places
+    // it in world space like any shape. sketch.height is only a fallback for
+    // size[2] (old / hand-written docs).
     const sk = (node as ShapeNode).sketch
     if ((node as ShapeNode).kind === 'sketch' && sk) {
-      return sketchPrimsToManifold(wasm, sk.profiles, sk.height)
+      return sketchPrimsToManifoldSized(wasm, sk.profiles, sk.height, (node as ShapeNode).size)
     }
     const def = SHAPES[(node as ShapeNode).kind]
     if (!def) return emptyManifold(wasm)

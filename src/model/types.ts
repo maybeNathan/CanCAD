@@ -25,6 +25,7 @@ export type ShapeKind =
   | 'screw'
   | 'nut'
   | 'spring'
+  | 'thread' // ISO metric threaded rod (external)
   | 'text'
   | 'mesh' // imported mesh; params.assetId references Doc.assets
 

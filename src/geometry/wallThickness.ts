@@ -16,7 +16,7 @@
 export interface WallThicknessOptions {
   /** Flag faces whose measured thickness is below this (mm). Default 1.2. */
   minWallMm?: number
-  /** Max number of faces to raycast (strided subset). Default 1500. */
+  /** Max number of faces to raycast (strided subset). Default 6000. */
   sampleLimit?: number
   /** Ray origin offset into the material + minimum hit distance (mm). Default 1e-4. */
   rayEps?: number
@@ -62,7 +62,7 @@ export function analyzeWallThickness(
   opts: WallThicknessOptions = {},
 ): WallThicknessResult {
   const minWallMm = opts.minWallMm ?? 1.2
-  const sampleLimit = opts.sampleLimit ?? 1500
+  const sampleLimit = opts.sampleLimit ?? 6000
   const rayEps = opts.rayEps ?? 1e-4
   const nTri = Math.floor(positions.length / 9)
   const flagged = new Uint8Array(nTri)

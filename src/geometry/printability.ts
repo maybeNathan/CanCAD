@@ -1,8 +1,10 @@
 // CanCAD — printability analysis: FDM overhang detection on world-space triangle soup.
 // Pure math (no THREE): takes positions + vertex normals, flags faces whose
 // downward tilt exceeds a threshold, reports area statistics. Z is up (app
-// convention); the build plate is z = 0 and faces fully on the plate are the
-// first layer, so they are excluded from down-facing statistics.
+// convention). The build plate is the LOWEST point of the part being checked
+// (plateZ), not automatically z = 0: a part raised above the workplane rests on
+// its own bottom face, so faces fully on the plate are the first layer and are
+// excluded from down-facing statistics.
 //
 // Definitions:
 //   tilt(°) = angle of the face AWAY from vertical, i.e. asin(-nz) for
@@ -13,8 +15,17 @@
 export interface OverhangOptions {
   /** Overhang threshold in degrees (tilt away from vertical). Default 45. */
   thresholdDeg?: number
-  /** Faces with all vertices within this distance of z=0 are "on the plate". Default 0.01 mm. */
+  /** Faces with all vertices within this distance of the plate are "on the plate". Default 0.01 mm. */
   plateEps?: number
+  /**
+   * z of the build plate (mm). Default: the lowest point of the part being
+   * checked — the minimum z over all input positions — so a part sitting above
+   * (or below) the workplane is measured against its own bottom face. When the
+   * soup has no extent above that minimum (a lone ceiling, or a soup of test
+   * triangles lying in one plane) nothing rests on a plate, so it falls back to
+   * z = 0.
+   */
+  plateZ?: number
 }
 
 export interface OverhangStats {
@@ -40,6 +51,21 @@ export interface OverhangResult {
 
 const EPS = 1e-12
 
+// Lowest / highest z in a triangle soup, skipping non-finite entries. Returns 0
+// for an empty (or all-NaN) soup.
+function zExtent(positions: ArrayLike<number>): { min: number; max: number } {
+  let min = Infinity
+  let max = -Infinity
+  for (let i = 2; i < positions.length; i += 3) {
+    const z = positions[i]
+    if (!Number.isFinite(z)) continue
+    if (z < min) min = z
+    if (z > max) max = z
+  }
+  if (!Number.isFinite(min)) return { min: 0, max: 0 }
+  return { min, max }
+}
+
 export function analyzeOverhangs(
   positions: ArrayLike<number>,
   normals: ArrayLike<number>,
@@ -47,6 +73,11 @@ export function analyzeOverhangs(
 ): OverhangResult {
   const thresholdDeg = opts.thresholdDeg ?? 45
   const plateEps = opts.plateEps ?? 0.01
+  const { min: zMin, max: zMax } = zExtent(positions)
+  // The plate is the part's lowest point — but only when the part actually
+  // extends above it. A soup lying in a single plane (a lone ceiling, or a flat
+  // sheet of test triangles) rests on nothing, so keep the old z = 0 plate.
+  const plateZ = opts.plateZ ?? (zMax > zMin + plateEps ? zMin : 0)
   const nTri = Math.floor(Math.min(positions.length, normals.length) / 9)
   const flagged = new Uint8Array(nTri)
   let downwardArea = 0
@@ -83,11 +114,11 @@ export function analyzeOverhangs(
     nz /= len
     if (nz >= -1e-6) continue // not down-facing
 
-    // On the plate? All three vertices within plateEps of z = 0 → first layer.
+    // On the plate? All three vertices within plateEps of the plate → first layer.
     if (
-      Math.abs(positions[o + 2]) <= plateEps &&
-      Math.abs(positions[o + 5]) <= plateEps &&
-      Math.abs(positions[o + 8]) <= plateEps
+      Math.abs(positions[o + 2] - plateZ) <= plateEps &&
+      Math.abs(positions[o + 5] - plateZ) <= plateEps &&
+      Math.abs(positions[o + 8] - plateZ) <= plateEps
     ) {
       continue
     }

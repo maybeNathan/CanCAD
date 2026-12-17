@@ -1368,6 +1368,17 @@ function PrintCheckSection({ node }: { node: ShapeNode | GroupNode }) {
     setResult(null)
   }, [])
 
+  // The red overlay is a snapshot of this node's geometry. Every edit swaps in a
+  // new node object (and moving/resizing invalidates the snapshot), and losing
+  // the selection unmounts this section — either way the overlay is stale, so
+  // drop it and the shown result instead of leaving it pinned to the old shape.
+  useEffect(() => {
+    return () => {
+      ;(window as any).__bf?.clearPrintCheck?.()
+      setResult(null)
+    }
+  }, [node])
+
   return (
     <div className="bf-section" data-bf="print-check">
       <div className="bf-section-header">PRINT CHECK</div>

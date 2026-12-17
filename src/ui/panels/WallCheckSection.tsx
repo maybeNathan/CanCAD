@@ -1,17 +1,28 @@
 // CanCAD — WALL CHECK inspector section: minimum wall thickness analysis
 // (inward raycast) with an amber viewport overlay on thin faces.
 // Companion to PRINT CHECK (overhangs); both live under the fillets section.
-import React, { useState, useCallback } from 'react'
+import React, { useState, useCallback, useEffect } from 'react'
 import type { ShapeNode, GroupNode } from '../../model/types'
 import './panels.css'
 
 type WallCheckUiResult =
   | {
       ok: true
-      stats: { flaggedTris: number; flaggedPct: number; minThicknessMm: number; sampledTris: number }
+      stats: {
+        flaggedTris: number
+        flaggedPct: number
+        minThicknessMm: number
+        sampledTris: number
+        triCount: number
+      }
       minWallMm: number
     }
   | { ok: false; reason: string }
+
+// "checked 6,000 of 48,212 faces" — only shown when the analysis had to sample.
+function sampledLabel(stats: { sampledTris: number; triCount: number }): string {
+  return `checked ${stats.sampledTris.toLocaleString('en-US')} of ${stats.triCount.toLocaleString('en-US')} faces`
+}
 
 export function WallCheckSection({ node }: { node: ShapeNode | GroupNode }) {
   const [minWall, setMinWall] = useState(1.2)
@@ -32,6 +43,16 @@ export function WallCheckSection({ node }: { node: ShapeNode | GroupNode }) {
     ;(window as any).__bf?.clearWallCheck?.()
     setResult(null)
   }, [])
+
+  // Same lifecycle as PRINT CHECK: the amber overlay snapshots this node's
+  // geometry, so an edit (new node object) or losing the selection (unmount)
+  // clears it and the result rather than leaving a stale warning on screen.
+  useEffect(() => {
+    return () => {
+      ;(window as any).__bf?.clearWallCheck?.()
+      setResult(null)
+    }
+  }, [node])
 
   return (
     <div className="bf-section" data-bf="wall-check">
@@ -69,6 +90,9 @@ export function WallCheckSection({ node }: { node: ShapeNode | GroupNode }) {
                   ? result.stats.minThicknessMm.toFixed(2) + ' mm'
                   : 'n/a'
               }) — printable`}
+          {result.stats.sampledTris < result.stats.triCount && (
+            <span style={{ opacity: 0.75 }}> · {sampledLabel(result.stats)}</span>
+          )}
         </div>
       )}
       {result && result.ok === false && (

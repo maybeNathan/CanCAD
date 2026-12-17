@@ -17,6 +17,7 @@ import { createViewCube, type ViewCubeHandle } from './ViewCube'
 import { createWorkplane } from './workplane'
 import { createRuler } from './ruler'
 import { createEdgePick, type EdgePick } from './edgePick'
+import { createSection, type SectionAxis, type SectionState } from './section'
 import { THEME } from './scene'
 
 const BTN_STYLE: React.CSSProperties = {
@@ -38,6 +39,10 @@ export default function Viewport() {
   const settings = useStore((s) => s.doc.settings)
   const [sceneApi, setSceneApi] = useState<ReturnType<typeof createViewportScene> | null>(null)
   const [ortho, setOrtho] = useState(false)
+  // Section view: controller lives in the mount effect; React state mirrors it
+  // for the toolbar panel (apply closure in the effect calls setSecState).
+  const sectionRef = useRef<ReturnType<typeof createSection> | null>(null)
+  const [secState, setSecState] = useState<SectionState>({ enabled: false, axis: 'z', offset: 0, flip: false })
 
   useEffect(() => {
     const container = containerRef.current
@@ -45,6 +50,18 @@ export default function Viewport() {
     const initialSettings = useStore.getState().doc.settings
     const scene = createViewportScene(container, initialSettings)
     const sync = createSync(scene)
+    // Section view (clip plane). The controller is three-free (see section.ts);
+    // here we feed its PlaneSpec list to the renderer as real THREE.Plane
+    // objects and mirror the state into React so the toolbar panel updates.
+    scene.renderer.localClippingEnabled = true
+    const section = createSection((planes) => {
+      scene.renderer.clippingPlanes = planes.map(
+        (p) => new THREE.Plane(new THREE.Vector3(p.normal[0], p.normal[1], p.normal[2]), p.constant),
+      )
+      scene.requestRender()
+      setSecState(section.state())
+    })
+    sectionRef.current = section
     const selection = createSelection(scene)
     const gizmo = createGizmo(scene)
     const keyboard = createKeyboard(scene)
@@ -183,6 +200,17 @@ export default function Viewport() {
       if (s.selection.length === 0) return null
       return groupWorldBBox(s.doc, s.selection)
     }
+    // Section view control (toolbar panel + e2e). Same controller the panel
+    // uses; every mutation flows through apply -> clippingPlanes + setSecState.
+    ;(window as any).__bf.section = {
+      enable: (): void => section.setEnabled(true),
+      disable: (): void => section.setEnabled(false),
+      setAxis: (a: SectionAxis): void => section.setAxis(a),
+      setOffset: (mm: number): void => section.setOffset(mm),
+      setFlip: (v: boolean): void => section.setFlip(v),
+      set: (patch: Partial<SectionState>): void => section.set(patch),
+      state: (): SectionState => section.state(),
+    }
 
     setSceneApi(scene)
     return () => {
@@ -207,6 +235,8 @@ export default function Viewport() {
       delete (window as any).__bf.viewportScene
       delete (window as any).__bf.debugViewCube
       delete (window as any).__bf.groupBox
+      delete (window as any).__bf.section
+      sectionRef.current = null
       scene.dispose()
       setSceneApi(null)
     }
@@ -320,6 +350,86 @@ export default function Viewport() {
         >
           {ortho ? 'Ortho' : 'Perspective'}
         </button>
+        {/* Section view (clip plane) — toggle + axis/offset/flip panel. */}
+        <button
+          data-sec="toggle"
+          className={`bf-vc-btn${secState.enabled ? ' active' : ''}`}
+          style={{ ...BTN_STYLE, background: secState.enabled ? '#1e88ff' : '#fff', color: secState.enabled ? '#fff' : '#2d3748', borderColor: secState.enabled ? '#1e88ff' : '#dde3ea' }}
+          onClick={() => sectionRef.current?.setEnabled(!secState.enabled)}
+          title="Section view: clip everything on one side of a plane"
+        >
+          Section
+        </button>
+        {secState.enabled && (
+          <div
+            data-sec="panel"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+              width: '100%',
+              background: 'rgba(255,255,255,0.92)',
+              border: '1px solid #dde3ea',
+              borderRadius: 4,
+              padding: 6,
+              boxSizing: 'border-box',
+            }}
+          >
+            <div style={{ display: 'flex', gap: 4 }}>
+              {(['x', 'y', 'z'] as SectionAxis[]).map((a) => (
+                <button
+                  key={a}
+                  data-sec={`axis-${a}`}
+                  style={{
+                    flex: 1,
+                    height: 22,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    border: `1px solid ${secState.axis === a ? '#1e88ff' : '#dde3ea'}`,
+                    borderRadius: 4,
+                    background: secState.axis === a ? '#1e88ff' : '#fff',
+                    color: secState.axis === a ? '#fff' : '#2d3748',
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                  onClick={() => sectionRef.current?.setAxis(a)}
+                  title={`Clip along ${a.toUpperCase()}`}
+                >
+                  {a.toUpperCase()}
+                </button>
+              ))}
+            </div>
+            <label style={{ fontSize: 10, color: '#4a5568', display: 'flex', alignItems: 'center', gap: 4 }}>
+              Offset
+              <input
+                data-sec="offset"
+                type="number"
+                step={1}
+                value={secState.offset}
+                onChange={(e) => sectionRef.current?.setOffset(parseFloat(e.target.value) || 0)}
+                style={{ width: '100%', height: 22, fontSize: 11, border: '1px solid #dde3ea', borderRadius: 4, padding: '0 4px', boxSizing: 'border-box' }}
+              />
+            </label>
+            <button
+              data-sec="flip"
+              style={{
+                height: 22,
+                fontSize: 11,
+                fontWeight: 600,
+                border: '1px solid #dde3ea',
+                borderRadius: 4,
+                background: secState.flip ? '#1e88ff' : '#fff',
+                color: secState.flip ? '#fff' : '#2d3748',
+                cursor: 'pointer',
+                padding: 0,
+              }}
+              onClick={() => sectionRef.current?.setFlip(!secState.flip)}
+              title="Keep the other half"
+            >
+              {secState.flip ? 'Flip: on' : 'Flip: off'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )

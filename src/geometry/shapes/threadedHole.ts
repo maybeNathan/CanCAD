@@ -69,6 +69,7 @@ export const def: ShapeDef = {
     const rod = wasm.Manifold.ofMesh(new wasm.Mesh(mesh)).translate([0, 0, -margin])
     const m = host.subtract(rod)
     rod.delete()
+    host.delete()
     // The rod is strictly inside the block in XY, so the block's bbox survives
     // the subtraction untouched; fitToSize is then an identity except for the
     // clamped case, where re-fitting would squash the wall back down.

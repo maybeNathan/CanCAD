@@ -3,8 +3,9 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 import { initKernel } from '../src/geometry/kernel'
 import { evaluateLocal, worldBBox, clearEvalCache } from '../src/geometry/evaluate'
+import { primsBBox } from '../src/geometry/sketch'
 import { addShape, updateNode } from '../src/model/ops'
-import { emptyDoc, type Doc, type SketchSpec } from '../src/model/types'
+import { emptyDoc, type Doc, type SketchSpec, type Vec3 } from '../src/model/types'
 import { serializeDoc, parseDoc } from '../src/io/project'
 import { meshFromManifold, exportSTLBinary, parseSTL } from '../src/io/stl'
 
@@ -23,11 +24,25 @@ const rect: SketchSpec = {
   profiles: [{ type: 'polyline', points: [[0, 0], [20, 0], [20, 10], [0, 10]] }],
 }
 
+/**
+ * Add a sketch node. `size` defaults to the profile footprint, i.e. the
+ * fit-scale is 1 and the node renders its profiles exactly as stored — the
+ * shape the sketch tool writes (and, for the profiles used here, exactly what
+ * the OLD version wrote too: it stored the same size).
+ */
 function sketchDoc(
   sketch: SketchSpec,
-  position: [number, number, number] = [0, 0, 0],
+  position: Vec3 = [0, 0, 0],
+  size?: Vec3,
 ): { doc: Doc; id: string } {
-  return addShape(emptyDoc('sketch test'), { kind: 'sketch', sketch, transform: { position } })
+  const bb = primsBBox(sketch.profiles)!
+  const footprint: Vec3 = [bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], sketch.height]
+  return addShape(emptyDoc('sketch test'), {
+    kind: 'sketch',
+    sketch,
+    size: size ?? footprint,
+    transform: { position },
+  })
 }
 
 /** Signed volume of a closed triangle mesh. For a watertight mesh this matches the
@@ -73,13 +88,34 @@ describe('sketch node in the document', () => {
     expect(m.genus()).toBe(1) // one through hole
   })
 
-  it('node transform places the sketch in world space (keep-as-drawn local coords)', () => {
+  it('OLD-style doc (profiles as drawn, node at the workplane origin) keeps its world bbox', () => {
+    // The old convention — position = workplane origin, profiles kept as drawn —
+    // was the bug: the solid hung away from the node origin, so rotate/mirror
+    // pivoted on the wrong point. Such a document still has to render exactly
+    // as it did: size == profile bbox, so the fit-scale is 1 and scaling about
+    // the bbox center is the identity.
     const { doc, id } = sketchDoc(rect, [100, 50, 0])
     const bb = worldBBox(doc, id)
     expect(bb.min[0]).toBeCloseTo(100, 6)
     expect(bb.min[1]).toBeCloseTo(50, 6)
     expect(bb.max[0]).toBeCloseTo(120, 6)
+    expect(bb.max[1]).toBeCloseTo(60, 6)
     expect(bb.max[2]).toBeCloseTo(5, 6)
+    expect(Math.abs(evaluateLocal(doc, id).volume() - 1000) / 1000).toBeLessThan(0.01)
+  })
+
+  it('new convention: centered profiles, node origin at the footprint center', () => {
+    // The same 20x10 rectangle the tool now writes: profiles centered on (0,0),
+    // the node placed where the footprint center is → identical world bbox.
+    const centered: SketchSpec = {
+      height: 5,
+      profiles: [{ type: 'polyline', points: [[-10, -5], [10, -5], [10, 5], [-10, 5]] }],
+    }
+    const { doc, id } = sketchDoc(centered, [100, 50, 0])
+    const bb = worldBBox(doc, id)
+    expect(bb.min.map((v) => +v.toFixed(6))).toEqual([90, 45, 0])
+    expect(bb.max.map((v) => +v.toFixed(6))).toEqual([110, 55, 5])
+    expect(Math.abs(evaluateLocal(doc, id).volume() - 1000) / 1000).toBeLessThan(0.01)
   })
 
   it('survives save/load round-trip (serializeDoc -> parseDoc) and still evaluates', () => {
@@ -91,11 +127,29 @@ describe('sketch node in the document', () => {
     expect(Math.abs(m.volume() - 1000) / 1000).toBeLessThan(0.01)
   })
 
-  it('updateNode changes the height parametrically (geometry rebuilt from the spec)', () => {
+  it('H (size[2]) is the extrusion height; sketch.height is only the fallback', () => {
     const { doc, id } = sketchDoc(rect)
-    const taller = updateNode(doc, id, { sketch: { ...rect, height: 10 } })
-    const m = evaluateLocal(taller, id)
-    expect(Math.abs(m.volume() - 2000) / 2000).toBeLessThan(0.01)
+    // H drives the extrusion (the Inspector's "Extrude" field is gone).
+    const taller = updateNode(doc, id, { size: [20, 10, 10] })
+    expect(Math.abs(evaluateLocal(taller, id).volume() - 2000) / 2000).toBeLessThan(0.01)
+    // Editing sketch.height alone no longer changes the geometry...
+    const staleHeight = updateNode(doc, id, { sketch: { ...rect, height: 99 } })
+    expect(Math.abs(evaluateLocal(staleHeight, id).volume() - 1000) / 1000).toBeLessThan(0.01)
+    // ...but it still carries docs whose size has no height (hand-written/ancient).
+    const noH = updateNode(doc, id, { size: [20, 10, 0], sketch: { ...rect, height: 8 } })
+    expect(Math.abs(evaluateLocal(noH, id).volume() - 1600) / 1600).toBeLessThan(0.01)
+  })
+
+  it('W (size[0]) scales the footprint: 20 -> 40 doubles the volume', () => {
+    const { doc, id } = sketchDoc(rect)
+    const wide = updateNode(doc, id, { size: [40, 10, 5] })
+    expect(Math.abs(evaluateLocal(wide, id).volume() - 2000) / 2000).toBeLessThan(0.01)
+    // Scaling is about the profile bbox center, so the footprint stays put.
+    const bb = worldBBox(wide, id)
+    expect(bb.min[0]).toBeCloseTo(-10, 6)
+    expect(bb.max[0]).toBeCloseTo(30, 6)
+    const tall = updateNode(doc, id, { size: [20, 20, 5] })
+    expect(Math.abs(evaluateLocal(tall, id).volume() - 2000) / 2000).toBeLessThan(0.01)
   })
 
   it('exports a watertight STL: parsed mesh volume matches the solid, genus 0', () => {

@@ -3,10 +3,19 @@
 // Draws 2D profiles on the ACTIVE workplane (the default XY plane at z=0, or
 // the custom plane set with the Workplane tool) and finishes by creating a
 // PARAMETRIC sketch node: kind 'sketch' with a SketchSpec (profiles + height)
-// stored in the document — never a baked mesh. The node's transform is the
-// workplane placement (position = plane origin, rotation = eulerForNormal),
-// and profile coordinates are plane-local mm relative to that origin, so the
-// solid sits exactly where it was drawn (see evaluate.ts buildLocalSolid).
+// stored in the document — never a baked mesh.
+//
+// Like every CanCAD shape, a sketch node's local origin is the CENTER OF ITS
+// FOOTPRINT AT THE BOTTOM, so finishing RECENTERS the profiles on their bbox
+// center and puts the node there (finishPlacement): position = drawing frame
+// origin + xAxis*cx + yAxis*cy, size = [bboxW, bboxD, height]. Rotating,
+// mirroring and the resize handles therefore pivot on the shape, not on an
+// arbitrary as-drawn corner (evaluate.ts scales the profiles to `size`).
+//
+// Re-entry (double-click) draws on the NODE'S OWN frame — its position and the
+// rotation applied to +X/+Y/+Z (frameForNode) — with the node's W/D scale
+// baked into the strokes, so the overlay lands exactly on the shape even after
+// the node moved, rotated or the active workplane changed.
 //
 // Sub-tools (keys while active): Polyline (L — click points, double-click
 // closes the ring), Rectangle (R — two clicks), Circle (C — centre click then
@@ -18,8 +27,17 @@ import * as THREE from 'three'
 import { isCameraDrag } from './scene'
 import { useStore } from '../model/store'
 import { eulerForNormal, type WorkplaneFrame } from './workplaneMath'
-import { circleRing, closeRing } from '../geometry/sketch'
-import { uvToWorld, worldToUV, snapVal, primsLocalBBox, finalizeStrokes } from './sketchMath'
+import {
+  circleRing,
+  closeRing,
+  primsBBox,
+  primsCenter,
+  recenterPrims,
+  scalePrims,
+  sketchExtrudeHeight,
+  sketchFitScale,
+} from '../geometry/sketch'
+import { uvToWorld, worldToUV, snapVal, finalizeStrokes } from './sketchMath'
 import type { SketchPrim, SketchPt, Vec3 } from '../model/types'
 import type { ViewportScene } from './scene'
 
@@ -27,17 +45,83 @@ export type SketchSubTool = 'polyline' | 'rect' | 'circle'
 
 export interface ViewportSketch {
   setActive(active: boolean): void
-  /** Re-entry: load an existing sketch node's profiles into the overlay and edit. */
-  edit(id: string, profiles: SketchPrim[], height: number): void
+  /** Re-entry: load a sketch node's profiles into the overlay and edit them on
+   *  the NODE'S OWN frame (see frameForNode). Reads the node from the store. */
+  edit(id: string): void
   isActive(): boolean
   dispose(): void
 }
 
 const DONE_COLOR = 0x2563eb // committed strokes: blue
 const LIVE_COLOR = 0xff8a3c // rubber band / hover crosshair: orange
-const DEFAULT_HEIGHT = 5 // mm — the Inspector can edit it afterwards
+const DEFAULT_HEIGHT = 5 // mm — the Inspector's H edits it afterwards
+const MIN_EXTENT = 0.5 // mm — a degenerate profile still gets a valid size
+const DEG2RAD = Math.PI / 180
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000
+
+const roundPrim = (p: SketchPrim): SketchPrim =>
+  p.type === 'circle'
+    ? { type: 'circle', cx: r3(p.cx), cy: r3(p.cy), r: r3(p.r) }
+    : { type: 'polyline', points: p.points.map((pt): SketchPt => [r3(pt[0]), r3(pt[1])]) }
+
+const roundPrims = (list: SketchPrim[]): SketchPrim[] => list.map(roundPrim)
+
+/** World vector from a frame's origin to the in-plane point (u, v). */
+export function frameOffset(frame: WorkplaneFrame, uv: SketchPt): Vec3 {
+  const w = uvToWorld(frame, uv[0], uv[1])
+  return [w[0] - frame.origin[0], w[1] - frame.origin[1], w[2] - frame.origin[2]]
+}
+
+/**
+ * Placement of a freshly finished sketch node: the profiles are recentered on
+ * their bbox center (the node origin belongs at the footprint center), the node
+ * is placed at that center in world space with the frame's rotation, and
+ * `size` is the footprint [W, D, height]. Null for an empty prim list.
+ */
+export function finishPlacement(
+  frame: WorkplaneFrame,
+  prims: SketchPrim[],
+  height: number,
+): { profiles: SketchPrim[]; position: Vec3; rotation: Vec3; size: Vec3 } | null {
+  const rec = recenterPrims(prims)
+  if (!rec) return null
+  const profiles = roundPrims(rec.prims)
+  const bb = primsBBox(profiles)
+  if (!bb) return null
+  const off = frameOffset(frame, rec.center)
+  return {
+    profiles,
+    position: [r3(frame.origin[0] + off[0]), r3(frame.origin[1] + off[1]), r3(frame.origin[2] + off[2])],
+    rotation: eulerForNormal(frame.normal, frame.xAxis),
+    size: [
+      r3(Math.max(bb.max[0] - bb.min[0], MIN_EXTENT)),
+      r3(Math.max(bb.max[1] - bb.min[1], MIN_EXTENT)),
+      r3(height),
+    ],
+  }
+}
+
+/**
+ * The workplane frame of a node's OWN transform: origin at its position, axes
+ * = the node's rotation (degrees, XYZ Euler — the convention nodeLocalMatrix
+ * uses) applied to +X, +Y, +Z. Drawing on this frame while editing puts the
+ * overlay back exactly where the shape is, wherever the node went.
+ */
+export function frameForNode(position: Vec3, rotation: Vec3): WorkplaneFrame {
+  const m = new THREE.Matrix4().makeRotationFromEuler(
+    new THREE.Euler(rotation[0] * DEG2RAD, rotation[1] * DEG2RAD, rotation[2] * DEG2RAD, 'XYZ'),
+  )
+  const vec = (x: number, y: number, z: number): Vec3 => {
+    const v = new THREE.Vector3(x, y, z).applyMatrix4(m)
+    return [v.x, v.y, v.z]
+  }
+  return {
+    origin: [position[0], position[1], position[2]],
+    xAxis: vec(1, 0, 0),
+    normal: vec(0, 0, 1),
+  }
+}
 
 export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): WorkplaneFrame }): ViewportSketch {
   const { canvas } = scene
@@ -52,7 +136,12 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
   let anchor: SketchPt | null = null // rect first corner / circle centre
   let hover: SketchPt | null = null
   let editingId: string | null = null // re-entry: sketch node being edited (null = new sketch)
-  let editingHeight = DEFAULT_HEIGHT
+  let editFrame: WorkplaneFrame | null = null // re-entry: the edited node's OWN frame
+  let editingHeight = DEFAULT_HEIGHT // fallback extrusion height (node size[2] wins)
+
+  // Everything the tool draws or picks lives on this frame: the node's own
+  // frame while editing, the active workplane otherwise.
+  const frameNow = (): WorkplaneFrame => editFrame ?? workplane.getPlane()
 
   // ---------- Preview geometry (rebuilt on every state change) ----------
   const previewRoot = new THREE.Group()
@@ -61,7 +150,7 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
   scene.scene.add(previewRoot)
 
   const toV3 = (uv: SketchPt): THREE.Vector3 => {
-    const w = uvToWorld(workplane.getPlane(), uv[0], uv[1])
+    const w = uvToWorld(frameNow(), uv[0], uv[1])
     return new THREE.Vector3(w[0], w[1], w[2])
   }
 
@@ -127,7 +216,7 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
     }
     // Hover crosshair (orange), aligned with the plane axes.
     if (hover) {
-      const frame = workplane.getPlane()
+      const frame = frameNow()
       const { x, y } = axesOf(frame)
       const c = toV3(hover)
       const arm = 2.5
@@ -142,7 +231,7 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
     const geo = new THREE.BufferGeometry()
     const s = 0.8
     // Two triangles forming a screen-facing-ish square in the plane axes.
-    const frame = workplane.getPlane()
+    const frame = frameNow()
     const { x, y } = axesOf(frame)
     const corners = [
       p.clone().addScaledVector(x, -s).addScaledVector(y, -s),
@@ -204,7 +293,7 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
     )
     raycaster.setFromCamera(ndc, scene.camera)
     const p = new THREE.Vector3()
-    const frame = workplane.getPlane()
+    const frame = frameNow()
     if (!raycaster.ray.intersectPlane(planeOf(frame), p)) return null
     return snapUV(worldToUV(frame, p.toArray() as Vec3))
   }
@@ -283,34 +372,47 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
   const finish = (): void => {
     const prims = finalizeStrokes(strokes, curPts)
     const wasEditing = editingId
-    const editH = editingHeight
+    const frame = frameNow()
     strokes = []
     curPts = []
     anchor = null
     setActive(false)
     if (prims.length === 0) return
-    const bb = primsLocalBBox(prims)
-    if (!bb) return
-    const frame = workplane.getPlane()
-    const w = Math.max(bb.max[0] - bb.min[0], 0.5)
-    const h = Math.max(bb.max[1] - bb.min[1], 0.5)
-    const rounded = prims.map((p): SketchPrim =>
-      p.type === 'circle'
-        ? { type: 'circle', cx: r3(p.cx), cy: r3(p.cy), r: r3(p.r) }
-        : { type: 'polyline', points: p.points.map((pt): SketchPt => [r3(pt[0]), r3(pt[1])]) },
-    )
+    const store = useStore.getState()
     if (wasEditing) {
-      // Re-entry: replace the spec in place, keep the node's current height.
-      useStore.getState().updateNode(wasEditing, {
-        sketch: { profiles: rounded, height: editH },
-        size: [r3(w), r3(h), editH],
+      // Re-entry: replace the spec in place. Recentering moves the footprint
+      // center onto the node origin, so the node moves by the SAME rotated
+      // (cx, cy) and the shape stays exactly where it was; H (size[2]) is kept.
+      const node = store.doc.nodes[wasEditing]
+      if (!node || node.type !== 'shape') return
+      const rec = recenterPrims(prims)
+      if (!rec) return
+      const profiles = roundPrims(rec.prims)
+      const bb = primsBBox(profiles)
+      if (!bb) return
+      const h = sketchExtrudeHeight(node.size, editingHeight)
+      const off = frameOffset(frame, rec.center)
+      const p = node.transform.position
+      store.updateNode(wasEditing, {
+        sketch: { profiles, height: h },
+        size: [
+          r3(Math.max(bb.max[0] - bb.min[0], MIN_EXTENT)),
+          r3(Math.max(bb.max[1] - bb.min[1], MIN_EXTENT)),
+          r3(h),
+        ],
+        transform: {
+          position: [r3(p[0] + off[0]), r3(p[1] + off[1]), r3(p[2] + off[2])] as Vec3,
+          rotation: node.transform.rotation,
+        },
       })
     } else {
-      useStore.getState().addShape({
+      const placed = finishPlacement(frame, prims, DEFAULT_HEIGHT)
+      if (!placed) return
+      store.addShape({
         kind: 'sketch',
-        sketch: { profiles: rounded, height: DEFAULT_HEIGHT },
-        size: [r3(w), r3(h), DEFAULT_HEIGHT],
-        transform: { position: frame.origin, rotation: eulerForNormal(frame.normal, frame.xAxis) },
+        sketch: { profiles: placed.profiles, height: DEFAULT_HEIGHT },
+        size: placed.size,
+        transform: { position: placed.position, rotation: placed.rotation },
         name: 'Sketch',
       })
     }
@@ -318,15 +420,27 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
   }
 
   // Re-entry: load an existing sketch node's profiles into the overlay as
-  // committed strokes; re-finish replaces the spec (see finish()).
-  const edit = (id: string, profiles: SketchPrim[], height: number): void => {
+  // committed strokes, on the NODE'S OWN frame; re-finish replaces the spec
+  // (see finish()). The node's W/D scale is baked into the strokes so the
+  // overlay is what the node renders.
+  const edit = (id: string): void => {
+    const node = useStore.getState().doc.nodes[id]
+    if (!node || node.type !== 'shape' || node.kind !== 'sketch' || !node.sketch) return
+    const profiles = JSON.parse(JSON.stringify(node.sketch.profiles)) as SketchPrim[]
     editingId = id
-    editingHeight = height
+    editFrame = frameForNode(node.transform.position, node.transform.rotation)
+    editingHeight = node.sketch.height ?? DEFAULT_HEIGHT
     tool = 'polyline'
     curPts = []
     anchor = null
+    const center = primsCenter(profiles)
+    if (center) {
+      const { sx, sy } = sketchFitScale(profiles, node.size)
+      strokes = scalePrims(profiles, sx, sy, center)
+    } else {
+      strokes = profiles
+    }
     setActive(true)
-    strokes = JSON.parse(JSON.stringify(profiles)) as SketchPrim[]
     updateChip()
     rebuildPreview()
     scene.requestRender()
@@ -342,6 +456,7 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
     } else {
       canvas.style.cursor = ''
       editingId = null
+      editFrame = null
       strokes = []
       curPts = []
       anchor = null
@@ -473,7 +588,7 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
         | { id?: string; kind?: string; sketch?: { profiles: SketchPrim[]; height: number } }
         | undefined
       if (node && node.kind === 'sketch' && node.sketch) {
-        edit(ud.nodeId, node.sketch.profiles, node.sketch.height ?? DEFAULT_HEIGHT)
+        edit(ud.nodeId)
         return
       }
     }
@@ -492,27 +607,31 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
     curPts: curPts.length,
     anchor: anchor !== null,
     editing: editingId,
+    // The frame the overlay draws on: the edited node's own frame when re-entering.
+    editFrame: editFrame
+      ? { origin: editFrame.origin, xAxis: editFrame.xAxis, normal: editFrame.normal }
+      : null,
   })
   // Plane-local (u, v) mm → PAGE coordinates (for page.mouse.click in e2e).
   ;(window as any).__bf.debugSketchScreen = (u: number, v: number): [number, number] | null => {
-    const w = uvToWorld(workplane.getPlane(), u, v)
+    const w = uvToWorld(frameNow(), u, v)
     const rect = canvas.getBoundingClientRect()
     const p = new THREE.Vector3(w[0], w[1], w[2]).project(scene.camera)
     if (!isFinite(p.x) || !isFinite(p.y)) return null
     return [rect.left + ((p.x + 1) / 2) * rect.width, rect.top + ((1 - p.y) / 2) * rect.height]
   }
   ;(window as any).__bf.debugSketchFinish = () => finish()
-  // Re-entry helper (e2e): open the first sketch node in the doc for editing.
-  ;(window as any).__bf.debugSketchReenter = (): string | null => {
+  // Re-entry helper (e2e): open a sketch node for editing (first one by default).
+  ;(window as any).__bf.debugSketchReenter = (id?: string): string | null => {
     const nodes = useStore.getState().doc.nodes
-    for (const id of Object.keys(nodes)) {
-      const n = nodes[id] as { kind?: string; sketch?: { profiles: SketchPrim[]; height: number } } | undefined
-      if (n && n.kind === 'sketch' && n.sketch) {
-        edit(id, n.sketch.profiles, n.sketch.height ?? DEFAULT_HEIGHT)
-        return id
-      }
+    const isSketch = (n: unknown): boolean => {
+      const s = n as { kind?: string; sketch?: unknown } | undefined
+      return !!s && s.kind === 'sketch' && !!s.sketch
     }
-    return null
+    const target = id ?? Object.keys(nodes).find((k) => isSketch(nodes[k]))
+    if (!target || !isSketch(nodes[target])) return null
+    edit(target)
+    return target
   }
 
   const dispose = (): void => {

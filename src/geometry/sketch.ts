@@ -1,15 +1,22 @@
 // CanCAD — Sketch mode: pure 2D profile logic for the active workplane.
 //
-// A sketch stores its profiles as primitives (polylines + circles) in
-// workplane-LOCAL 2D coordinates in millimetres, exactly as drawn. We never
-// scale or recenter sketch geometry (unlike SVG import, which rescales to a
-// target width): keeping coordinates as-drawn makes re-editing stable — the
-// rings you get back from a saved document are the rings you drew.
+// A sketch node follows the CanCAD shape convention (ARCHITECTURE.md): its
+// local origin is the CENTER OF THE FOOTPRINT AT THE BOTTOM and the geometry
+// fills `size` = [W, D, H]. Two consequences live here:
+//   • finishing a sketch RECENTERS the profiles on their bbox centre, so the
+//     node origin sits on the footprint centre (see recenterPrims / the tool's
+//     finishPlacement) — rotating or mirroring then pivots on the right point;
+//   • extrusion SCALES the profiles to the node's size (see
+//     sketchPrimsToManifoldSized): H is the extrusion height, W/D stretch the
+//     footprint. New sketches are stored centered with size == profile bbox,
+//     so their scale is 1 and they render exactly as drawn; documents written
+//     by the old version (profiles as-drawn, size == bbox) also scale by 1 and
+//     keep their position, so they are unaffected.
 //
-// Finishing a sketch normalises primitives into closed rings; extrusion then
-// goes through manifold-3d's CrossSection with the EvenOdd fill rule (the
-// same path src/io/svg.ts uses), so a ring inside another ring becomes a
+// Extrusion goes through manifold-3d's CrossSection with the EvenOdd fill rule
+// (the same path src/io/svg.ts uses), so a ring inside another ring becomes a
 // hole automatically, even with mixed ring orientations.
+import type { Vec3 } from '../model/types'
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -227,4 +234,126 @@ export function sketchRingsToManifold(wasm: any, rings: SketchRing[], height: nu
 /** Convenience: normalise primitives and extrude. */
 export function sketchPrimsToManifold(wasm: any, prims: SketchPrim[], height: number): any {
   return sketchRingsToManifold(wasm, primsToRings(prims), height)
+}
+
+// ── Footprint: bbox, recentering, fitting to `size` ────────────────────────
+
+/** Combined 2D bbox of primitives (circles use centre ± r); null when empty. */
+export function primsBBox(prims: SketchPrim[]): { min: Pt; max: Pt } | null {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  let any = false
+  for (const prim of prims) {
+    any = true
+    if (prim.type === 'circle') {
+      minX = Math.min(minX, prim.cx - prim.r)
+      maxX = Math.max(maxX, prim.cx + prim.r)
+      minY = Math.min(minY, prim.cy - prim.r)
+      maxY = Math.max(maxY, prim.cy + prim.r)
+    } else {
+      for (const [x, y] of prim.points) {
+        minX = Math.min(minX, x)
+        maxX = Math.max(maxX, x)
+        minY = Math.min(minY, y)
+        maxY = Math.max(maxY, y)
+      }
+    }
+  }
+  return any ? { min: [minX, minY], max: [maxX, maxY] } : null
+}
+
+/** Center of the primitives' bbox — the point the node origin must sit on. */
+export function primsCenter(prims: SketchPrim[]): Pt | null {
+  const bb = primsBBox(prims)
+  return bb ? [(bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2] : null
+}
+
+/** Translate every primitive by (dx, dy) mm. Pure: returns new primitives. */
+export function translatePrims(prims: SketchPrim[], dx: number, dy: number): SketchPrim[] {
+  return prims.map((prim): SketchPrim =>
+    prim.type === 'circle'
+      ? { type: 'circle', cx: prim.cx + dx, cy: prim.cy + dy, r: prim.r }
+      : { type: 'polyline', points: prim.points.map((p): Pt => [p[0] + dx, p[1] + dy]) },
+  )
+}
+
+/** Recenter primitives on their bbox center: the footprint center lands on
+ *  (0, 0), which is where the node's local origin belongs. Returns the moved
+ *  primitives plus the center that was subtracted (drawing-frame mm), or null
+ *  for an empty list. */
+export function recenterPrims(prims: SketchPrim[]): { prims: SketchPrim[]; center: Pt } | null {
+  const c = primsCenter(prims)
+  if (!c) return null
+  return { prims: translatePrims(prims, -c[0], -c[1]), center: c }
+}
+
+/**
+ * Scale primitives about `center` by (sx, sy). Pure: returns new primitives.
+ * A circle stretched non-uniformly becomes a polygon (the extruded ring is an
+ * ellipse, which a circle primitive cannot describe), so the overlay shows
+ * exactly what the node renders. Uniform scaling (the common case — a fresh
+ * sketch has size == its profile bbox, so sx = sy = 1) keeps the circle.
+ */
+export function scalePrims(prims: SketchPrim[], sx: number, sy: number, center: Pt): SketchPrim[] {
+  if (sx === 1 && sy === 1) return prims
+  const at = ([x, y]: Pt): Pt => [center[0] + (x - center[0]) * sx, center[1] + (y - center[1]) * sy]
+  return prims.map((prim): SketchPrim => {
+    if (prim.type === 'polyline') return { type: 'polyline', points: prim.points.map((p): Pt => at(p)) }
+    const c = at([prim.cx, prim.cy])
+    if (sx === sy) return { type: 'circle', cx: c[0], cy: c[1], r: prim.r * sx }
+    return { type: 'polyline', points: circleRing(prim.cx, prim.cy, prim.r).map((p): Pt => at(p)) }
+  })
+}
+
+/** Extrusion height of a sketch node: size[2] when it is set and positive,
+ *  otherwise the legacy SketchSpec.height (documents written before H drove
+ *  the extrusion, and hand-written docs without a size). */
+export function sketchExtrudeHeight(size: Vec3 | undefined, fallback: number): number {
+  if (size && size[2] > 0) return size[2]
+  return fallback > 0 ? fallback : 0
+}
+
+/** Factors that map a profile bbox onto the node's W/D (1 when either extent
+ *  is unknown or degenerate — never divide by zero). */
+export function sketchFitScale(prims: SketchPrim[], size: Vec3 | undefined): { sx: number; sy: number } {
+  const bb = primsBBox(prims)
+  let sx = 1
+  let sy = 1
+  if (!bb || !size) return { sx, sy }
+  const w = bb.max[0] - bb.min[0]
+  const d = bb.max[1] - bb.min[1]
+  if (size[0] > 0 && w > 1e-9) sx = size[0] / w
+  if (size[1] > 0 && d > 1e-9) sy = size[1] / d
+  return { sx, sy }
+}
+
+/**
+ * The sketch node's solid: extrude the profiles to `size[2]` mm (fallback:
+ * `height`) and scale X/Y by size[0]/profileWidth and size[1]/profileDepth
+ * ABOUT THE PROFILE BBOX CENTER, so the geometry fills the node's footprint
+ * like every other shape (base at z = 0, centered in X/Y). Skipped entirely —
+ * exact as-drawn geometry — when the scale is 1, which is the case for every
+ * sketch the tool has just finished and for old documents (size == bbox).
+ */
+export function sketchPrimsToManifoldSized(wasm: any, prims: SketchPrim[], height: number, size?: Vec3): any {
+  const rings = primsToRings(prims)
+  const h = sketchExtrudeHeight(size, height)
+  if (rings.length === 0 || !(h > 0)) return wasm.Manifold.cube([0, 0, 0])
+  const { sx, sy } = sketchFitScale(prims, size)
+  const cs = new wasm.CrossSection(rings, 'EvenOdd')
+  let solid = cs.extrude(h)
+  cs.delete()
+  if (sx === 1 && sy === 1) return solid
+  const bb = primsBBox(prims)
+  if (!bb) return solid
+  const cx = (bb.min[0] + bb.max[0]) / 2
+  const cy = (bb.min[1] + bb.max[1]) / 2
+  const moved = solid.translate([-cx, -cy, 0])
+  const scaled = moved.scale([sx, sy, 1])
+  moved.delete()
+  const result = scaled.translate([cx, cy, 0])
+  scaled.delete()
+  return result
 }

@@ -246,13 +246,9 @@ function ShapeInspector({
         <NumberField label="D" value={node.size[1]} step={gridStep} onChange={(v) => handleSizeChange(1, v)} />
         <NumberField label="H" value={node.size[2]} step={gridStep} onChange={(v) => handleSizeChange(2, v)} />
         {node.kind === 'sketch' && node.sketch && (
-          <NumberField
-            label="Extrude"
-            value={node.sketch.height}
-            step={gridStep}
-            unit="mm"
-            onChange={(v) => updateNode(node.id, { sketch: { ...node.sketch, height: Math.max(0.1, v) } })}
-          />
+          <div style={{ fontSize: '10px', color: '#888', marginTop: 4 }}>
+            Sketch: H extrudes the profiles, W / D scale the footprint.
+          </div>
         )}
       </div>
 

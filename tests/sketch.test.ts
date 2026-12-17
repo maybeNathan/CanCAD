@@ -7,11 +7,19 @@ import {
   classifyRings,
   closeRing,
   pointInPolygon,
+  primsBBox,
+  primsCenter,
   primsToRings,
   profileFromPrims,
   rectRing,
+  recenterPrims,
   ringArea,
+  scalePrims,
+  sketchExtrudeHeight,
+  sketchFitScale,
+  sketchPrimsToManifoldSized,
   sketchRingsToManifold,
+  translatePrims,
   type SketchPrim,
   type SketchRing,
 } from '../src/geometry/sketch'
@@ -140,5 +148,105 @@ describe('sketchRingsToManifold volumes', () => {
     const m = sketchRingsToManifold(wasm, [], 5)
     expect(m.volume()).toBe(0)
     m.delete()
+  })
+})
+describe('footprint helpers (node origin = footprint center at the bottom)', () => {
+  const rectAt = (x: number, y: number, w: number, h: number): SketchPrim[] => [
+    { type: 'polyline', points: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] },
+  ]
+  const bboxOf = (prims: SketchPrim[]) => {
+    const bb = primsBBox(prims)!
+    return [bb.min[0], bb.min[1], bb.max[0], bb.max[1]].map((v) => +v.toFixed(6))
+  }
+
+  it('primsBBox / primsCenter span polylines and circle extents', () => {
+    const prims = [...rectAt(0, 0, 40, 25), { type: 'circle', cx: 60, cy: 12, r: 10 }]
+    expect(bboxOf(prims)).toEqual([0, 0, 70, 25])
+    expect(primsCenter(prims)!.map((v) => +v.toFixed(6))).toEqual([35, 12.5])
+    expect(primsBBox([])).toBeNull()
+    expect(primsCenter([])).toBeNull()
+  })
+
+  it('recenterPrims puts the footprint center on (0,0) and reports what it moved', () => {
+    const rec = recenterPrims(rectAt(30, 40, 20, 10))!
+    expect(rec.center).toEqual([40, 45])
+    expect(bboxOf(rec.prims)).toEqual([-10, -5, 10, 5])
+    // The input is untouched (pure).
+    expect(bboxOf(rectAt(30, 40, 20, 10))).toEqual([30, 40, 50, 50])
+    expect(recenterPrims([])).toBeNull()
+  })
+
+  it('translatePrims moves circles and polylines', () => {
+    const moved = translatePrims([{ type: 'circle', cx: 1, cy: 2, r: 3 }, ...rectAt(0, 0, 4, 4)], 10, -5)
+    expect(moved[0]).toEqual({ type: 'circle', cx: 11, cy: -3, r: 3 })
+    expect(bboxOf(moved.slice(1))).toEqual([10, -5, 14, -1])
+  })
+
+  it('scalePrims scales about a center; a non-uniform circle becomes a ring', () => {
+    const prims = [...rectAt(-10, -5, 20, 10), { type: 'circle', cx: 0, cy: 0, r: 5 }]
+    const same = scalePrims(prims, 1, 1, [0, 0])
+    expect(same).toBe(prims) // identity: the very same (unchanged) primitives
+    const wide = scalePrims(prims, 2, 1, [0, 0])
+    expect(bboxOf(wide.slice(0, 1))).toEqual([-20, -5, 20, 5])
+    const uni = scalePrims(prims, 2, 2, [0, 0])
+    expect(uni[1]).toEqual({ type: 'circle', cx: 0, cy: 0, r: 10 })
+    const stretch = scalePrims(prims, 2, 1, [0, 0])
+    expect(stretch[1].type).toBe('polyline') // an ellipse is not a circle primitive
+  })
+
+  it('sketchExtrudeHeight prefers size[2], falls back to the spec height', () => {
+    expect(sketchExtrudeHeight([20, 10, 7], 5)).toBe(7)
+    expect(sketchExtrudeHeight([20, 10, 0], 5)).toBe(5)
+    expect(sketchExtrudeHeight(undefined, 5)).toBe(5)
+    expect(sketchExtrudeHeight([20, 10, 3], 0)).toBe(3)
+  })
+
+  it('sketchFitScale maps the profile bbox onto W/D and never divides by zero', () => {
+    expect(sketchFitScale(rectAt(0, 0, 20, 10), [40, 5, 5])).toEqual({ sx: 2, sy: 0.5 })
+    expect(sketchFitScale(rectAt(0, 0, 20, 10), [20, 10, 5])).toEqual({ sx: 1, sy: 1 })
+    expect(sketchFitScale(rectAt(0, 0, 20, 10), [0, 10, 5])).toEqual({ sx: 1, sy: 1 })
+    expect(sketchFitScale([], [10, 10, 5])).toEqual({ sx: 1, sy: 1 })
+    // A profile with no X extent (a vertical line) has nothing to scale in X.
+    const flat: SketchPrim[] = [{ type: 'polyline', points: [[0, 0], [0, 5], [0, 5]] }]
+    expect(sketchFitScale(flat, [10, 10, 5])).toEqual({ sx: 1, sy: 2 })
+  })
+
+  it('sketchPrimsToManifoldSized: as-drawn size is untouched, W/D scale about the bbox center', () => {
+    const meshBox = (m: any) => {
+      const mesh = m.getMesh()
+      let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity
+      for (let i = 0; i < mesh.numVert; i++) {
+        const o = i * mesh.numProp
+        const x = mesh.vertProperties[o], y = mesh.vertProperties[o + 1], z = mesh.vertProperties[o + 2]
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+        if (z < minZ) minZ = z
+        if (z > maxZ) maxZ = z
+      }
+      return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }
+    }
+    const prims = rectAt(30, 40, 20, 10)
+    // size == profile bbox (an old / freshly finished doc): geometry exactly as drawn.
+    const same = sketchPrimsToManifoldSized(wasm, prims, 5, [20, 10, 5])
+    expect(meshBox(same).min.map((v) => +v.toFixed(3))).toEqual([30, 40, 0])
+    expect(Math.abs(same.volume() - 1000)).toBeLessThan(10)
+    same.delete()
+    // W doubled: 40 wide, still centered on the profile bbox center (40, 45).
+    const wide = sketchPrimsToManifoldSized(wasm, prims, 5, [40, 10, 5])
+    const wb = meshBox(wide)
+    expect(wb.min[0]).toBeCloseTo(20, 3)
+    expect(wb.max[0]).toBeCloseTo(60, 3)
+    expect(wb.min[1]).toBeCloseTo(40, 3)
+    expect(Math.abs(wide.volume() - 2000) / 2000).toBeLessThan(0.01)
+    wide.delete()
+    // H comes from size[2].
+    const tall = sketchPrimsToManifoldSized(wasm, prims, 5, [20, 10, 12])
+    expect(meshBox(tall).max[2]).toBeCloseTo(12, 6)
+    tall.delete()
+    // No profiles / no height → empty, no crash.
+    expect(sketchPrimsToManifoldSized(wasm, [], 5, [10, 10, 5]).volume()).toBe(0)
+    expect(sketchPrimsToManifoldSized(wasm, prims, 0, [20, 10, 0]).volume()).toBe(0)
   })
 })

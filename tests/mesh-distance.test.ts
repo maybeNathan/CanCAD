@@ -234,3 +234,23 @@ describe('soupFromManifoldMesh', () => {
     expect(soupFromManifoldMesh({ numVert: 3, numProp: 2, vertProperties: [0, 0] })).toBeNull()
   })
 })
+describe('minSurfaceDistance stays bounded for two big meshes', () => {
+  it('two ~40k-triangle grids 3 mm apart finish quickly with a sane answer', () => {
+    const grid = (n: number, z: number): Float32Array => {
+      const out = new Float32Array(n * n * 2 * 9)
+      let o = 0
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+        const x0 = i, y0 = j, x1 = i + 1, y1 = j + 1
+        out.set([x0, y0, z, x1, y0, z, x1, y1, z, x0, y0, z, x1, y1, z, x0, y1, z], o)
+        o += 18
+      }
+      return out
+    }
+    const t0 = performance.now()
+    const hit = minSurfaceDistance(grid(140, 0), grid(140, 3))
+    const ms = performance.now() - t0
+    expect(hit).not.toBeNull()
+    expect(hit!.dist).toBeCloseTo(3, 6)
+    expect(ms).toBeLessThan(3000)
+  }, 20000)
+})

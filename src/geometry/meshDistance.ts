@@ -357,6 +357,25 @@ function sweep(
   }
 }
 
+/** Max sample x triangle tests for sweep 1 before its samples get strided (see minSurfaceDistance). */
+const SWEEP1_MAX_OPS = 40_000_000
+
+/** Uniformly stride a sample array (xyz triples) so samples x targetTris stays within maxOps. */
+function strideSamples(samples: Float32Array, maxOps: number, targetTris: number): Float32Array {
+  const total = samples.length / 3
+  if (total * targetTris <= maxOps) return samples
+  const keep = Math.max(1, Math.floor(maxOps / Math.max(1, targetTris)))
+  const stride = Math.max(1, Math.ceil(total / keep))
+  const count = Math.ceil(total / stride)
+  const out = new Float32Array(count * 3)
+  for (let i = 0, k = 0; i < total; i += stride, k++) {
+    out[k * 3] = samples[i * 3]
+    out[k * 3 + 1] = samples[i * 3 + 1]
+    out[k * 3 + 2] = samples[i * 3 + 2]
+  }
+  return out
+}
+
 /**
  * Minimum surface-to-surface distance between two non-indexed triangle soups.
  * Returns null if either input is invalid. dist is >= 0 (0 when the meshes touch or
@@ -385,7 +404,12 @@ export function minSurfaceDistance(a: Float32Array, b: Float32Array): SurfaceHit
   // large mesh, pruned by per-triangle AABBs. Never subsampled — this is what keeps
   // a small mesh's vertices/faces exact against a huge one.
   const bestS = { d2: INF, sx: 0, sy: 0, sz: 0, tx: 0, ty: 0, tz: 0 }
-  sweep(samplesSmall, largePos, aabbsLarge, largeTris, bestS)
+  // Sweep 1 is exact only while it is affordable: this runs on the UI thread every
+  // time two parts are selected, and two big imported meshes (50k x 50k tris) would
+  // be ~1e10 tests. Past SWEEP1_MAX_OPS the small mesh's samples are strided too
+  // (both meshes are big then, so the answer is approximate either way). A small
+  // part against a huge mesh (12 tris x 200k = 17M) stays exact.
+  sweep(strideSamples(samplesSmall, SWEEP1_MAX_OPS, largeTris), largePos, aabbsLarge, largeTris, bestS)
 
   // Sweep 2: the larger mesh's samples against the smaller mesh's triangles. Bounded
   // by uniformly subsampling the larger mesh's SAMPLES (never its triangles).

@@ -2,7 +2,8 @@
 // Standalone: the orchestrator will wire it into the app later.
 
 import { useState, useCallback, useRef, useEffect } from 'react'
-import { listDesigns, loadDesign, deleteDesign, renameDesign, duplicateDesign, loadThumbnail, saveThumbnail, saveDesign, type StorageAdapter } from '../io/autosave'
+import { listDesigns, loadDesign, renameDesign, duplicateDesign, loadThumbnail, saveThumbnail, saveDesign, type StorageAdapter } from '../io/autosave'
+import { deleteDesignWithVersions } from '../io/versionHistory'
 import { emptyDoc } from '../model/types'
 import { Versions } from './Versions'
 import './panels/Dashboard.css'
@@ -71,7 +72,9 @@ export function Dashboard({ onOpen, onNew, onClose, storage }: DashboardProps) {
   const handleDelete = useCallback(
     async (id: string) => {
       if (confirm('Delete this design?')) {
-        await deleteDesign(id, storage)
+        // Also wipes the design's version history, so snapshots don't linger
+        // in storage after the design is gone.
+        await deleteDesignWithVersions(id, storage)
         await refresh()
       }
     },

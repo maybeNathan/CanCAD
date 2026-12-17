@@ -22,7 +22,15 @@
 import type { Doc } from '../model/types'
 import { serializeDoc, parseDoc } from './project'
 import type { StorageAdapter } from './autosave'
-import { idbGetRaw, idbPutRaw, idbDeleteRaw, idbGetMeta, idbPutMeta } from './autosave'
+import {
+  idbGetRaw,
+  idbPutRaw,
+  idbDeleteRaw,
+  idbGetMeta,
+  idbPutMeta,
+  idbDeleteMeta,
+  deleteDesign,
+} from './autosave'
 
 export interface VersionMeta {
   id: string
@@ -43,10 +51,6 @@ function indexKey(designId: string): string {
 
 function docKey(designId: string, versionId: string): string {
   return DOC_PREFIX + designId + ':' + versionId
-}
-
-async function readRaw(key: string, storage?: StorageAdapter): Promise<string | null> {
-  return storage ? storage.getItem(key) : null
 }
 
 async function readIndex(designId: string, storage?: StorageAdapter): Promise<VersionMeta[]> {
@@ -144,6 +148,21 @@ export async function snapshotVersion(
 }
 
 /**
+ * Snapshot a design's CURRENT doc — the helper in-editor UI uses for a
+ * "Snapshot now" action (the button itself is wired elsewhere; this module
+ * stays free of store/React dependencies). A thin wrapper over
+ * snapshotVersion: the caller passes the doc (e.g. straight from the store).
+ */
+export async function snapshotCurrent(
+  designId: string,
+  doc: Doc,
+  name: string,
+  storage?: StorageAdapter,
+): Promise<VersionMeta> {
+  return snapshotVersion(designId, doc, name, storage)
+}
+
+/**
  * Load a snapshot's doc. Returns null if the version (or its doc) is missing,
  * or if the stored doc fails to parse.
  */
@@ -173,4 +192,39 @@ export async function deleteVersion(
   const metas = await readIndex(designId, storage)
   const next = metas.filter((m) => m.id !== versionId)
   if (next.length !== metas.length) await writeIndex(designId, next, storage)
+}
+
+/**
+ * Delete EVERY version of a design: all doc records plus the index. Used when
+ * the design itself is deleted, so snapshots don't linger in storage forever.
+ * Doc records go first, the index last: if a failure lands between the two,
+ * the index still describes what remains and loadVersion tolerates missing
+ * docs — the reverse order would orphan doc records nothing can reach.
+ * No-op for a design with no versions.
+ */
+export async function deleteAllVersions(
+  designId: string,
+  storage?: StorageAdapter,
+): Promise<void> {
+  const metas = await readIndex(designId, storage)
+  for (const m of metas) await delDoc(designId, m.id, storage)
+  const key = indexKey(designId)
+  if (storage) storage.removeItem(key)
+  else await idbDeleteMeta(key)
+}
+
+/**
+ * Delete a design AND its version history — the dashboard's delete path.
+ * Lives here rather than inside autosave.deleteDesign to keep the import
+ * graph acyclic: versionHistory imports autosave, never the other way round.
+ * Versions are deleted first: if the design delete then fails, the design is
+ * still there and the user can retry, whereas the reverse order could leave
+ * snapshot records behind that no UI can ever reach again.
+ */
+export async function deleteDesignWithVersions(
+  designId: string,
+  storage?: StorageAdapter,
+): Promise<void> {
+  await deleteAllVersions(designId, storage)
+  await deleteDesign(designId, storage)
 }

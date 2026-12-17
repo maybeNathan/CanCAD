@@ -248,6 +248,7 @@ const MODELS: Partial<Record<ShapeKind, () => Face[]>> = {
     ...prism(circle(6, 0.85, Math.PI / 6), 1.6, 2.05),
   ],
   spring: () => helixTube(5, 0.8, 0.16, 0.16, 1.9, 140, 10),
+  sketch: () => prism(square, 0, 0.15), // thin flat slab: reads as a drawn plate, unlike the tall box
 }
 
 function textIcon(color: string): React.ReactNode {

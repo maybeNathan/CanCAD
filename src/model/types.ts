@@ -29,6 +29,7 @@ export type ShapeKind =
   | 'threadedHole' // host block with true internal ISO thread
   | 'text'
   | 'mesh' // imported mesh; params.assetId references Doc.assets
+  | 'sketch' // 2D sketched profiles extruded by sketch.height (see SketchSpec)
 
 export interface Transform {
   position: Vec3 // world-space (or parent-space for group children) location of the local origin
@@ -81,6 +82,35 @@ export interface ShellSpec {
   open: 'none' | 'top' | 'bottom'
 }
 
+// ---------- Sketch (2D profiles extruded by a height; see src/geometry/sketch.ts) ----------
+
+/** One workplane point: [x, y] in mm, kept exactly as drawn (never rescaled/recentred). */
+export type SketchPt = [number, number]
+
+/** An open polyline: the points the user clicked (>= 2). */
+export interface PolylineSketchPrim {
+  type: 'polyline'
+  points: SketchPt[]
+}
+
+/** A circle primitive: centre + radius in mm (faceted to a 64-gon at build time). */
+export interface CircleSketchPrim {
+  type: 'circle'
+  cx: number
+  cy: number
+  r: number
+}
+
+export type SketchPrim = PolylineSketchPrim | CircleSketchPrim
+
+/** Parametric sketch payload of a `kind: 'sketch'` ShapeNode: `profiles` are closed
+ *  rings in the workplane frame; a ring inside another is a hole (even-odd), like SVG
+ *  import. Extruded by `height` mm along local +Z. Stored in the doc, never baked. */
+export interface SketchSpec {
+  profiles: SketchPrim[]
+  height: number // mm
+}
+
 export type ParamValue = number | string | boolean
 
 export interface ShapeNode extends NodeBase {
@@ -88,6 +118,8 @@ export interface ShapeNode extends NodeBase {
   kind: ShapeKind
   size: Vec3 // [w(X), d(Y), h(Z)] mm, bounding box before rotation
   params: Record<string, ParamValue> // kind-specific, see ShapeDef.params
+  /** Sketch profiles + extrusion height — present only for kind 'sketch'. */
+  sketch?: SketchSpec
 }
 
 export interface GroupNode extends NodeBase {

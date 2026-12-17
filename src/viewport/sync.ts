@@ -58,6 +58,13 @@ const selectionLineMat = new LineMaterial({
 
 export interface ViewportSync {
   dispose(): void
+  /**
+   * Render node meshes double-sided (so section cuts show a shaded interior —
+   * v1 has no cap geometry, the backfaces stand in for the cut surface) or
+   * front-sided (the normal, cheaper, look). Existing node meshes are updated
+   * and every material created afterwards matches until called again.
+   */
+  setDoubleSided(v: boolean): void
 }
 
 function disposeObject(obj: THREE.Object3D): void {
@@ -74,6 +81,11 @@ export function createSync(scene: ViewportScene): ViewportSync {
   const entries = new Map<string, Entry>()
   let selectionBoxLines: THREE.LineSegments | null = null
   let disposed = false
+  // DoubleSide only while the section view is on (see setDoubleSided): a
+  // two-sided pass doubles fragment work and changes the look of every solid.
+  let doubleSided = false
+
+  const materialSide = (): THREE.Side => (doubleSided ? THREE.DoubleSide : THREE.FrontSide)
 
   const makeMaterial = (node: DocNode): THREE.MeshStandardMaterial => {
     if (node.hole) {
@@ -85,9 +97,9 @@ export function createSync(scene: ViewportScene): ViewportSync {
         transparent: true,
         opacity: 0.35,
         depthWrite: false,
-        // DoubleSide so section-view cuts show a shaded interior (v1 has no
-        // cap geometry; the backfaces stand in for the cut surface).
-        side: THREE.DoubleSide,
+        // DoubleSide while sectioning so cuts show a shaded interior (v1 has
+        // no cap geometry; the backfaces stand in for the cut surface).
+        side: materialSide(),
       })
     }
     return new THREE.MeshStandardMaterial({
@@ -95,10 +107,26 @@ export function createSync(scene: ViewportScene): ViewportSync {
       roughness: 0.55,
       metalness: 0.05,
       flatShading: true,
-      // DoubleSide so section-view cuts show a shaded interior (v1 has no
-      // cap geometry; the backfaces stand in for the cut surface).
-      side: THREE.DoubleSide,
+      // DoubleSide while sectioning so cuts show a shaded interior (v1 has
+      // no cap geometry; the backfaces stand in for the cut surface).
+      side: materialSide(),
     })
+  }
+
+  // Flip the culling mode of every live node mesh in place. `needsUpdate` is
+  // required — `side` feeds the shader program, not a uniform.
+  const setDoubleSided = (v: boolean): void => {
+    if (disposed || v === doubleSided) return
+    doubleSided = v
+    const side = materialSide()
+    for (const entry of entries.values()) {
+      const mats = Array.isArray(entry.mesh.material) ? entry.mesh.material : [entry.mesh.material]
+      for (const m of mats) {
+        m.side = side
+        m.needsUpdate = true
+      }
+    }
+    scene.requestRender()
   }
 
   const makeLines = (
@@ -335,5 +363,5 @@ export function createSync(scene: ViewportScene): ViewportSync {
     }
   }
 
-  return { dispose }
+  return { dispose, setDoubleSided }
 }

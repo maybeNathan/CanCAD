@@ -3,6 +3,8 @@ import {
   planeFromAxis,
   sectionPlanes,
   createSection,
+  sectionCenter,
+  type SectionAxis,
   type SectionState,
 } from '../src/viewport/section'
 
@@ -111,5 +113,113 @@ describe('createSection controller', () => {
     sec.set({ enabled: true, axis: 'z', offset: 1, flip: false })
     sec.set({ enabled: true, axis: 'z', offset: 1, flip: false })
     expect(calls).toBe(1)
+  })
+})
+
+const box = (
+  min: [number, number, number],
+  max: [number, number, number],
+): { min: [number, number, number]; max: [number, number, number] } => ({ min, max })
+
+describe('sectionCenter', () => {
+  it('empty input -> 0 (nothing to center on)', () => {
+    for (const axis of ['x', 'y', 'z'] as SectionAxis[]) {
+      expect(sectionCenter([], axis)).toBe(0)
+    }
+  })
+
+  it('two boxes -> midpoint of their union along the axis', () => {
+    const a = box([-10, -10, 0], [0, 0, 10])
+    const b = box([0, 5, 4], [20, 25, 30])
+    expect(sectionCenter([a, b], 'z')).toBe(15) // union z: 0..30
+    expect(sectionCenter([a, b], 'x')).toBe(5) // union x: -10..20
+    expect(sectionCenter([a, b], 'y')).toBe(7.5) // union y: -10..25
+  })
+
+  it('order of the boxes does not matter', () => {
+    const a = box([-10, -10, 0], [0, 0, 10])
+    const b = box([0, 5, 4], [20, 25, 30])
+    expect(sectionCenter([b, a], 'z')).toBe(sectionCenter([a, b], 'z'))
+    expect(sectionCenter([b, a], 'y')).toBe(sectionCenter([a, b], 'y'))
+  })
+
+  it('one box -> its own center; nested boxes -> the outer extent', () => {
+    expect(sectionCenter([box([-4, -4, -4], [4, 4, 4])], 'z')).toBe(0)
+    expect(sectionCenter([box([10, 0, 2], [20, 10, 8])], 'z')).toBe(5)
+    const outer = box([-50, -50, -50], [50, 50, 50])
+    const inner = box([-1, -1, 20], [1, 1, 30])
+    expect(sectionCenter([outer, inner], 'z')).toBe(0)
+  })
+
+  it('negative extents work (model below the workplane)', () => {
+    const b = box([-5, -5, -30], [5, 5, -10])
+    expect(sectionCenter([b], 'z')).toBe(-20)
+  })
+})
+
+describe('createSection recenter', () => {
+  const centered = (offset: number) => createSection(() => {}, { recenter: () => offset })
+
+  it('enabling resets the offset to the scene center', () => {
+    const sec = centered(12)
+    expect(sec.state().offset).toBe(0)
+    sec.setEnabled(true)
+    expect(sec.state().offset).toBe(12)
+  })
+
+  it('changing the axis while enabled resets the offset', () => {
+    const sec = centered(12)
+    sec.setEnabled(true)
+    sec.setOffset(3)
+    sec.setAxis('x')
+    expect(sec.state()).toEqual({ enabled: true, axis: 'x', offset: 12, flip: false })
+  })
+
+  it('recenter receives the axis that is about to take effect', () => {
+    const seen: SectionAxis[] = []
+    const sec = createSection(() => {}, {
+      recenter: (axis) => {
+        seen.push(axis)
+        return 7
+      },
+    })
+    sec.setEnabled(true)
+    sec.setAxis('y')
+    expect(seen).toEqual(['z', 'y'])
+    expect(sec.state().offset).toBe(7)
+  })
+
+  it('offset edits, flip and disable never recenter', () => {
+    const sec = centered(12)
+    sec.setEnabled(true)
+    sec.setOffset(4)
+    sec.setFlip(true)
+    expect(sec.state().offset).toBe(4)
+    sec.set({ offset: 6 })
+    expect(sec.state().offset).toBe(6)
+    sec.setEnabled(false)
+    expect(sec.state().offset).toBe(6)
+  })
+
+  it('an explicit offset in the same patch wins over the recenter', () => {
+    const sec = centered(12)
+    sec.set({ enabled: true, axis: 'x', offset: 9 })
+    expect(sec.state()).toEqual({ enabled: true, axis: 'x', offset: 9, flip: false })
+  })
+
+  it('setAxis to the current axis is not an axis change', () => {
+    const sec = centered(12)
+    sec.setEnabled(true)
+    sec.setOffset(3)
+    sec.setAxis('z')
+    expect(sec.state().offset).toBe(3)
+  })
+
+  it('re-enabling when already enabled does not recenter', () => {
+    const sec = centered(12)
+    sec.setEnabled(true)
+    sec.setOffset(3)
+    sec.setEnabled(true)
+    expect(sec.state().offset).toBe(3)
   })
 })

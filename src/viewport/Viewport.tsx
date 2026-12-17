@@ -18,7 +18,8 @@ import { createWorkplane } from './workplane'
 import { createSketchTool } from './sketchTool'
 import { createRuler } from './ruler'
 import { createEdgePick, type EdgePick } from './edgePick'
-import { createSection, type SectionAxis, type SectionState } from './section'
+import { createSection, sectionCenter, type SectionAxis, type SectionState } from './section'
+import { worldBBox } from '../geometry/evaluate'
 import { THEME } from './scene'
 
 const BTN_STYLE: React.CSSProperties = {
@@ -55,13 +56,37 @@ export default function Viewport() {
     // here we feed its PlaneSpec list to the renderer as real THREE.Plane
     // objects and mirror the state into React so the toolbar panel updates.
     scene.renderer.localClippingEnabled = true
-    const section = createSection((planes) => {
-      scene.renderer.clippingPlanes = planes.map(
-        (p) => new THREE.Plane(new THREE.Vector3(p.normal[0], p.normal[1], p.normal[2]), p.constant),
-      )
-      scene.requestRender()
-      setSecState(section.state())
-    })
+    const section = createSection(
+      (planes) => {
+        scene.renderer.clippingPlanes = planes.map(
+          (p) => new THREE.Plane(new THREE.Vector3(p.normal[0], p.normal[1], p.normal[2]), p.constant),
+        )
+        // DoubleSide is only worth its fragment cost while cutting: backfaces
+        // stand in for the (nonexistent) cap surface. No-op when unchanged.
+        sync.setDoubleSided(section.state().enabled)
+        scene.requestRender()
+        setSecState(section.state())
+      },
+      {
+        // Enabling / changing axis drops the plane at the middle of the scene
+        // instead of at 0 — with the default "keep coord <= offset" a 0 offset
+        // would clip the entire model away above the workplane.
+        recenter: (axis) => {
+          const doc = useStore.getState().doc
+          const boxes: { min: [number, number, number]; max: [number, number, number] }[] = []
+          for (const id of doc.rootOrder) {
+            const n = doc.nodes[id]
+            if (!n || n.hidden) continue
+            try {
+              boxes.push(worldBBox(doc, id))
+            } catch {
+              /* geometry not ready yet */
+            }
+          }
+          return sectionCenter(boxes, axis)
+        },
+      },
+    )
     sectionRef.current = section
     const selection = createSelection(scene)
     const gizmo = createGizmo(scene)

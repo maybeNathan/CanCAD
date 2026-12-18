@@ -53,8 +53,9 @@ function buildWorkplaneGroup(settings: DocSettings): THREE.Group {
   const planeMat = new THREE.MeshBasicMaterial({
     color: THEME.workplane,
     transparent: true,
-    opacity: 0.95,
+    opacity: 0.3, // translucent so sketch previews / geometry on the plane stay visible
     side: THREE.DoubleSide,
+    depthWrite: false, // never occlude overlays drawn on the plane
   })
   group.add(new THREE.Mesh(planeGeo, planeMat))
 
@@ -85,7 +86,7 @@ function buildWorkplaneGroup(settings: DocSettings): THREE.Group {
   }
   const majorGeo = new THREE.BufferGeometry()
   majorGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ptsM), 3))
-  const majorMat = new THREE.LineBasicMaterial({ color: THEME.gridMajor })
+  const majorMat = new THREE.LineBasicMaterial({ color: THEME.gridMajor, transparent: true })
   group.add(new THREE.LineSegments(majorGeo, majorMat))
 
   // Border (slightly darker).
@@ -98,7 +99,7 @@ function buildWorkplaneGroup(settings: DocSettings): THREE.Group {
   ])
   const borderGeo = new THREE.BufferGeometry()
   borderGeo.setAttribute('position', new THREE.BufferAttribute(borderPts, 3))
-  group.add(new THREE.LineSegments(borderGeo, new THREE.LineBasicMaterial({ color: THEME.workplaneBorder })))
+  group.add(new THREE.LineSegments(borderGeo, new THREE.LineBasicMaterial({ color: THEME.workplaneBorder, transparent: true })))
 
   return group
 }

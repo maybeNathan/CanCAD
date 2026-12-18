@@ -56,6 +56,9 @@ const DONE_COLOR = 0x2563eb // committed strokes: blue
 const LIVE_COLOR = 0xff8a3c // rubber band / hover crosshair: orange
 const DEFAULT_HEIGHT = 5 // mm — the Inspector's H edits it afterwards
 const MIN_EXTENT = 0.5 // mm — a degenerate profile still gets a valid size
+// Preview geometry is lifted this far above the drawing plane (along the
+// frame normal) so strokes never z-fight with / hide under the workplane.
+const PREVIEW_LIFT = 0.05
 const DEG2RAD = Math.PI / 180
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000
@@ -151,7 +154,14 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
 
   const toV3 = (uv: SketchPt): THREE.Vector3 => {
     const w = uvToWorld(frameNow(), uv[0], uv[1])
-    return new THREE.Vector3(w[0], w[1], w[2])
+    // Lift along the frame normal so the preview sits ABOVE the workplane
+    // quad (and its grid) instead of coplanar with it.
+    const f = frameNow()
+    return new THREE.Vector3(
+      w[0] + f.normal[0] * PREVIEW_LIFT,
+      w[1] + f.normal[1] * PREVIEW_LIFT,
+      w[2] + f.normal[2] * PREVIEW_LIFT,
+    )
   }
 
   const mkLine = (pts: THREE.Vector3[], color: number, loop: boolean): void => {
@@ -160,7 +170,10 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
     const flat: number[] = []
     for (const p of pts) flat.push(p.x, p.y, p.z)
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(flat), 3))
-    const mat = new THREE.LineBasicMaterial({ color, depthTest: false })
+    // transparent:true puts the line in the TRANSPARENT pass so it sorts by
+    // renderOrder (952) AFTER the workplane quad — depthTest:false alone is
+    // not enough, the opaque pass runs before the transparent one.
+    const mat = new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true })
     const line = loop ? new THREE.LineLoop(geo, mat) : new THREE.Line(geo, mat)
     line.renderOrder = 952
     line.raycast = () => {}
@@ -248,7 +261,7 @@ export function createSketchTool(scene: ViewportScene, workplane: { getPlane(): 
       corners[3].x, corners[3].y, corners[3].z,
     ])
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    const mat = new THREE.MeshBasicMaterial({ color: LIVE_COLOR, depthTest: false, side: THREE.DoubleSide })
+    const mat = new THREE.MeshBasicMaterial({ color: LIVE_COLOR, depthTest: false, transparent: true, side: THREE.DoubleSide })
     const mesh = new THREE.Mesh(geo, mat)
     mesh.renderOrder = 953
     mesh.raycast = () => {}
